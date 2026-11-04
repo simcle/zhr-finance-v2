@@ -1,0 +1,21 @@
+{
+    "name": "zhr-finance-v2",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "ZHR Finance V2 — Financial Management System",
+    "workspaces": [
+        "apps/*",
+        "packages/*"
+    ],
+    "engines": {
+        "node": ">=24",
+        "npm": ">=11"
+    },
+    "scripts": {
+        "dev:api": "npm run dev --workspace=@zhr-finance/api",
+        "dev:web": "npm run dev --workspace=@zhr-finance/web",
+        "build": "npm run build --workspaces --if-present",
+        "test": "npm run test --workspaces --if-present"
+    }
+}

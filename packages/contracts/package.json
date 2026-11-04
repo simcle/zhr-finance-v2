@@ -1,0 +1,18 @@
+
+{
+    "name": "@zhr-finance/contracts",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "main": "./src/index.js",
+    "exports": {
+        ".": "./src/index.js"
+    },
+    "engines": {
+        "node": ">=24"
+    },
+    "scripts": {
+        "build": "node --check src/index.js && node --check src/constants.js && node --check src/money.js",
+        "test": "node --test"
+    }
+}

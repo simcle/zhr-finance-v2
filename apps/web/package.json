@@ -1,0 +1,25 @@
+{
+    "name": "@zhr-finance/web",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "vite build",
+        "test": "node --test",
+        "dev": "vite --host 127.0.0.1",
+        "preview": "vite preview"
+    },
+    "devDependencies": {
+        "@tailwindcss/vite": "^4.3.4",
+        "@vitejs/plugin-vue": "^6.0.10",
+        "tailwindcss": "^4.3.4",
+        "vite": "^8.3.5"
+    },
+    "dependencies": {
+        "@zhr-finance/contracts": "^0.1.0",
+        "lucide-vue-next": "^1.0.0",
+        "pinia": "^4.1.0",
+        "vue": "^3.5.44",
+        "vue-router": "^5.4.0"
+    }
+}
