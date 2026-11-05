@@ -17,7 +17,8 @@
         "test:bootstrap:integration": "node --env-file-if-exists=../../.env --test integration/bootstrap-admin.integration.mjs",
         "auth:bootstrap-admin": "node --env-file=../../.env scripts/initial-admin.mjs",
         "test:accounts:api-integration": "node --env-file-if-exists=../../.env --test integration/account-api.integration.mjs",
-        "test:ledger:integration": "node --env-file-if-exists=../../.env --test integration/ledger.integration.mjs"
+        "test:ledger:integration": "node --env-file-if-exists=../../.env --test integration/ledger.integration.mjs",
+        "test:balance:integration": "node --env-file-if-exists=../../.env --test integration/balance-guard.integration.mjs"
     },
     "dependencies": {
         "@fastify/cookie": "^11.1.5",
