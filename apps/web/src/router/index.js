@@ -6,6 +6,7 @@ import {
 
 import OverviewView from '../views/OverviewView.vue';
 import LoginView from '../views/LoginView.vue';
+import PhysicalAccountsView from '../views/PhysicalAccountsView.vue';
 
 const routes = [
     {
@@ -17,6 +18,14 @@ const routes = [
         path: '/',
         name: 'overview',
         component: OverviewView,
+        meta: {
+            requiresAuth: true
+        }
+    },
+    {
+        path: '/accounts',
+        name: 'physical-accounts',
+        component: PhysicalAccountsView,
         meta: {
             requiresAuth: true
         }

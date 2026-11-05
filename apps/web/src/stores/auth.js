@@ -142,6 +142,12 @@ export const useAuthStore = defineStore('auth', () => {
         sessionError.value = null;
     }
 
+    function invalidateSession() {
+        user.value = null;
+        initialized.value = true;
+        sessionError.value = null;
+    }
+
     return {
         user,
         initialized,
@@ -150,6 +156,7 @@ export const useAuthStore = defineStore('auth', () => {
         canManageAccounts,
         restoreSession,
         login,
-        logout
+        logout,
+        invalidateSession
     };
 });

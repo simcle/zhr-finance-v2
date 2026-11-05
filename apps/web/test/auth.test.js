@@ -140,3 +140,30 @@ test('Network failure does not grant access', async () => {
         globalThis.fetch = originalFetch;
     }
 });
+
+
+test('Session invalidation clears frontend identity', async () => {
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = async () => {
+        return jsonResponse({
+            user: TEST_USER
+        });
+    };
+
+    try {
+        const auth = useAuthStore(createPinia());
+
+        await auth.restoreSession();
+
+        assert.equal(auth.isAuthenticated, true);
+
+        auth.invalidateSession();
+
+        assert.equal(auth.isAuthenticated, false);
+        assert.equal(auth.user, null);
+        assert.equal(auth.initialized, true);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});

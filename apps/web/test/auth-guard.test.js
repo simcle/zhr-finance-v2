@@ -47,7 +47,15 @@ function createTestRouter() {
                 path: '/login',
                 name: 'login',
                 component: placeholder
-            }
+            },
+            {
+                path: '/accounts',
+                name: 'physical-accounts',
+                component: placeholder,
+                meta: {
+                    requiresAuth: true
+                }
+            },
         ]
     });
 }
@@ -110,6 +118,40 @@ test('Authenticated user bypasses login page', async () => {
         assert.equal(
             router.currentRoute.value.name,
             'overview'
+        );
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+
+test('Guest cannot access Physical Accounts route', async () => {
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = async () => {
+        return jsonResponse({
+            error: {
+                code: 'UNAUTHORIZED'
+            }
+        }, 401);
+    };
+
+    try {
+        const router = createTestRouter();
+        const pinia = createPinia();
+
+        installAuthGuard(router, pinia);
+
+        await router.push('/accounts');
+
+        assert.equal(
+            router.currentRoute.value.name,
+            'login'
+        );
+
+        assert.equal(
+            router.currentRoute.value.query.redirect,
+            '/accounts'
         );
     } finally {
         globalThis.fetch = originalFetch;

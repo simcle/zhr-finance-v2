@@ -26,7 +26,12 @@
 
                 <RouterLink
                     to="/"
-                    class="flex h-10 items-center gap-3 rounded-sm bg-slate-700 px-3 text-sm font-medium text-white"
+                    class="flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="
+                        route.name === 'overview'
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    "
                 >
                     <LayoutDashboard :size="17" />
                     <span>Overview</span>
@@ -35,6 +40,19 @@
                 <div class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     Financial Operations
                 </div>
+
+                <RouterLink
+                    to="/accounts"
+                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="
+                        route.name === 'physical-accounts'
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    "
+                >
+                    <WalletCards :size="17" />
+                    <span>Physical Accounts</span>
+                </RouterLink>
 
                 <div class="mt-2 space-y-1">
                     <div
@@ -123,7 +141,8 @@ import {
 import {
     Landmark,
     LayoutDashboard,
-    LogOut
+    LogOut,
+    WalletCards
 } from 'lucide-vue-next';
 
 import {
