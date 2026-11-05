@@ -13,8 +13,21 @@
                 </p>
             </div>
 
-            <span class="rounded-sm border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-500">
-                Read-only · M01.3B
+            <button
+                v-if="auth.canManageAccounts"
+                type="button"
+                class="flex h-10 items-center gap-2 rounded-sm bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800"
+                @click="openCreateDialog"
+            >
+                <Plus :size="16" />
+                Add Account
+            </button>
+
+            <span
+                v-else
+                class="rounded-sm border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-500"
+            >
+                Read-only
             </span>
         </div>
 
@@ -65,7 +78,31 @@
             </div>
         </div>
 
+        <div
+            v-if="successMessage"
+            role="status"
+            class="flex items-center justify-between gap-3 rounded-sm border border-slate-200 bg-white px-4 py-3"
+        >
+            <div class="flex items-center gap-2 text-sm text-slate-700">
+                <CheckCircle2
+                    :size="17"
+                    class="text-emerald-600"
+                />
+                <span>{{ successMessage }}</span>
+            </div>
+
+            <button
+                type="button"
+                aria-label="Tutup notifikasi"
+                class="text-xs text-slate-500 hover:text-slate-800"
+                @click="successMessage = ''"
+            >
+                Tutup
+            </button>
+        </div>
+
         <!-- API error -->
+
         <div
             v-if="errorMessage"
             role="alert"
@@ -108,13 +145,19 @@
                             <th class="px-5 py-3">Type</th>
                             <th class="px-5 py-3">Status</th>
                             <th class="px-5 py-3">Last Updated</th>
+                            <th
+                                v-if="auth.canManageAccounts"
+                                class="px-5 py-3 text-right"
+                            >
+                                Actions
+                            </th>
                         </tr>
                     </thead>
 
                     <tbody class="divide-y divide-slate-100">
                         <tr v-if="loading">
                             <td
-                                colspan="5"
+                                :colspan="auth.canManageAccounts ? 6 : 5"
                                 class="px-5 py-16 text-center"
                             >
                                 <div class="flex items-center justify-center gap-2 text-sm text-slate-500">
@@ -129,7 +172,7 @@
 
                         <tr v-else-if="errorMessage">
                             <td
-                                colspan="5"
+                                :colspan="auth.canManageAccounts ? 6 : 5"
                                 class="px-5 py-12 text-center text-sm text-slate-500"
                             >
                                 Data tidak dapat ditampilkan.
@@ -138,7 +181,7 @@
 
                         <tr v-else-if="items.length === 0">
                             <td
-                                colspan="5"
+                                :colspan="auth.canManageAccounts ? 6 : 5"
                                 class="px-5 py-16 text-center"
                             >
                                 <div class="flex flex-col items-center gap-3">
@@ -208,6 +251,19 @@
                                 <td class="px-5 py-4 text-xs text-slate-500">
                                     {{ formatDate(account.updatedAt) }}
                                 </td>
+                                <td
+                                    v-if="auth.canManageAccounts"
+                                    class="px-5 py-4 text-right"
+                                >
+                                    <button
+                                        type="button"
+                                        class="inline-flex h-8 items-center gap-2 rounded-sm border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                        @click="openEditDialog(account)"
+                                    >
+                                        <Pencil :size="13" />
+                                        Edit
+                                    </button>
+                                </td>
                             </tr>
                         </template>
                     </tbody>
@@ -245,6 +301,14 @@
             </div>
         </div>
     </section>
+    <AccountFormDialog
+        :open="dialogOpen"
+        :mode="dialogMode"
+        :account="editingAccount"
+        @close="closeAccountDialog"
+        @saved="handleAccountSaved"
+        @session-expired="handleAccountSessionExpired"
+    />
 </template>
 
 <script setup>
@@ -262,7 +326,10 @@ import {
     LoaderCircle,
     SearchX,
     ChevronLeft,
-    ChevronRight
+    ChevronRight,
+    Plus,
+    Pencil,
+    CheckCircle2
 } from 'lucide-vue-next';
 
 import {
@@ -279,6 +346,7 @@ import {
 } from '../services/accounts.js';
 
 import AppSelect from '../components/ui/AppSelect.vue';
+import AccountFormDialog from '../components/accounts/AccountFormDialog.vue';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -314,6 +382,62 @@ const items = ref([]);
 const hasNext = ref(false);
 const loading = ref(false);
 const errorMessage = ref('');
+
+
+const dialogOpen = ref(false);
+const dialogMode = ref('create');
+const editingAccount = ref(null);
+const successMessage = ref('');
+
+function openCreateDialog() {
+    successMessage.value = '';
+    editingAccount.value = null;
+    dialogMode.value = 'create';
+    dialogOpen.value = true;
+}
+
+function openEditDialog(account) {
+    successMessage.value = '';
+    editingAccount.value = account;
+    dialogMode.value = 'edit';
+    dialogOpen.value = true;
+}
+
+function closeAccountDialog() {
+    dialogOpen.value = false;
+    editingAccount.value = null;
+}
+
+function handleAccountSaved({ action, account }) {
+    closeAccountDialog();
+
+    successMessage.value =
+        action === 'created'
+            ? `Akun ${account.code} berhasil dibuat.`
+            : `Akun ${account.code} berhasil diperbarui.`;
+
+    if (action === 'created') {
+        typeFilter.value = 'ALL';
+        statusFilter.value = 'ALL';
+        page.value = 0;
+    }
+
+    reloadKey.value += 1;
+}
+
+async function handleAccountSessionExpired() {
+    closeAccountDialog();
+
+    auth.invalidateSession();
+
+    await router.replace({
+        name: 'login',
+        query: {
+            redirect: '/accounts'
+        }
+    });
+}
+
 
 const dateFormatter = new Intl.DateTimeFormat('id-ID', {
     timeZone: 'Asia/Jakarta',
