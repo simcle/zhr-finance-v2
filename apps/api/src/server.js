@@ -1,12 +1,48 @@
+
 import { loadConfig } from './config.js';
 import { createDatabase } from './database.js';
 import { createApp } from './app.js';
 
+import {
+    loadAuthConfig
+} from './modules/auth/auth-config.js';
+
+import {
+    UserRepository
+} from './modules/auth/user-repository.js';
+
+import {
+    AuthSessionRepository
+} from './modules/auth/auth-session-repository.js';
+
 const config = loadConfig();
+const authConfig = loadAuthConfig(config.nodeEnv);
+
 const database = createDatabase(config);
 
+if (!database.client) {
+    throw new Error(
+        'Database adapter must expose its MongoClient'
+    );
+}
+
+const users = new UserRepository({
+    client: database.client,
+    databaseName: config.mongodbDatabase
+});
+
+const sessions = new AuthSessionRepository({
+    client: database.client,
+    databaseName: config.mongodbDatabase
+});
+
 const app = createApp({
-    checkDatabase: () => database.checkReady()
+    checkDatabase: () => database.checkReady(),
+    auth: {
+        users,
+        sessions,
+        authConfig
+    }
 });
 
 let shuttingDown = false;
@@ -23,6 +59,7 @@ async function shutdown(signal) {
     try {
         await app.close();
         await database.close();
+
         process.exitCode = 0;
     } catch (error) {
         console.error('Shutdown failed:', error);
@@ -39,6 +76,9 @@ process.on('SIGTERM', () => {
 });
 
 try {
+    await users.ensureIndexes();
+    await sessions.ensureIndexes();
+
     await app.listen({
         host: config.host,
         port: config.port
@@ -49,6 +89,9 @@ try {
     );
 } catch (error) {
     console.error('API startup failed:', error);
+
+    await app.close();
     await database.close();
+
     process.exitCode = 1;
 }

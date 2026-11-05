@@ -1,6 +1,25 @@
+
 import Fastify from 'fastify';
 
-export function createApp({ checkDatabase } = {}) {
+import cookie from '@fastify/cookie';
+import jwt from '@fastify/jwt';
+import rateLimit from '@fastify/rate-limit';
+
+import {
+    createAuthGuards
+} from './modules/auth/auth-guards.js';
+
+import {
+    registerAuthRoutes
+} from './modules/auth/auth-routes.js';
+
+const JWT_ISSUER = 'zhr-finance-v2';
+const JWT_AUDIENCE = 'zhr-finance-v2-web';
+
+export function createApp({
+    checkDatabase,
+    auth
+} = {}) {
     const app = Fastify({
         logger: false
     });
@@ -15,7 +34,9 @@ export function createApp({ checkDatabase } = {}) {
     app.get('/ready', async (request, reply) => {
         try {
             if (!checkDatabase) {
-                throw new Error('Database checker not configured');
+                throw new Error(
+                    'Database checker not configured'
+                );
             }
 
             await checkDatabase();
@@ -32,6 +53,51 @@ export function createApp({ checkDatabase } = {}) {
         }
     });
 
+    if (auth) {
+        const {
+            users,
+            sessions,
+            authConfig
+        } = auth;
+
+        app.register(cookie);
+
+        app.register(jwt, {
+            secret: authConfig.jwtSecret,
+            cookie: {
+                cookieName: authConfig.cookieName,
+                signed: false
+            },
+            sign: {
+                algorithm: 'HS256',
+                expiresIn: '8h',
+                iss: JWT_ISSUER,
+                aud: JWT_AUDIENCE
+            },
+            verify: {
+                allowedIss: JWT_ISSUER,
+                allowedAud: JWT_AUDIENCE
+            }
+        });
+
+        app.register(rateLimit, {
+            global: false
+        });
+
+        const guards = createAuthGuards({
+            users,
+            sessions
+        });
+
+        app.register(registerAuthRoutes, {
+            prefix: '/api/v1/auth',
+            users,
+            sessions,
+            authConfig,
+            guards
+        });
+    }
+
     app.setNotFoundHandler((request, reply) => {
         return reply.code(404).send({
             error: {
@@ -46,7 +112,8 @@ export function createApp({ checkDatabase } = {}) {
         request.log.error(error);
 
         const statusCode =
-            error.statusCode >= 400 && error.statusCode < 500
+            error.statusCode >= 400 &&
+            error.statusCode < 500
                 ? error.statusCode
                 : 500;
 

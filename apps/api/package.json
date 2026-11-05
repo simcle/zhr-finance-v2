@@ -11,10 +11,18 @@
         "test": "node --test",
         "dev": "node --env-file-if-exists=../../.env --watch src/server.js",
         "start": "node --env-file-if-exists=../../.env src/server.js",
-        "test:accounts:integration": "node --env-file-if-exists=../../.env --test integration/accounts.integration.mjs"
+        "test:accounts:integration": "node --env-file-if-exists=../../.env --test integration/accounts.integration.mjs",
+        "test:users:integration": "node --env-file-if-exists=../../.env --test integration/users.integration.mjs",
+        "test:auth:integration": "node --env-file-if-exists=../../.env --test integration/auth-session.integration.mjs",
+        "test:bootstrap:integration": "node --env-file-if-exists=../../.env --test integration/bootstrap-admin.integration.mjs",
+        "auth:bootstrap-admin": "node --env-file=../../.env scripts/initial-admin.mjs"
     },
     "dependencies": {
+        "@fastify/cookie": "^11.1.5",
+        "@fastify/jwt": "^10.2.7",
+        "@fastify/rate-limit": "^10.3.0",
         "@zhr-finance/contracts": "^0.1.0",
+        "argon2": "^0.45.2",
         "fastify": "^5.12.8",
         "mongodb": "^7.8.0"
     }
