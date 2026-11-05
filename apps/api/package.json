@@ -15,7 +15,8 @@
         "test:users:integration": "node --env-file-if-exists=../../.env --test integration/users.integration.mjs",
         "test:auth:integration": "node --env-file-if-exists=../../.env --test integration/auth-session.integration.mjs",
         "test:bootstrap:integration": "node --env-file-if-exists=../../.env --test integration/bootstrap-admin.integration.mjs",
-        "auth:bootstrap-admin": "node --env-file=../../.env scripts/initial-admin.mjs"
+        "auth:bootstrap-admin": "node --env-file=../../.env scripts/initial-admin.mjs",
+        "test:accounts:api-integration": "node --env-file-if-exists=../../.env --test integration/account-api.integration.mjs"
     },
     "dependencies": {
         "@fastify/cookie": "^11.1.5",

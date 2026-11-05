@@ -15,6 +15,10 @@ import {
     AuthSessionRepository
 } from './modules/auth/auth-session-repository.js';
 
+import {
+    AccountRepository
+} from './modules/accounts/account-repository.js';
+
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
 
@@ -36,13 +40,19 @@ const sessions = new AuthSessionRepository({
     databaseName: config.mongodbDatabase
 });
 
+const accounts = new AccountRepository({
+    client: database.client,
+    databaseName: config.mongodbDatabase
+});
+
 const app = createApp({
     checkDatabase: () => database.checkReady(),
     auth: {
         users,
         sessions,
         authConfig
-    }
+    },
+    accounts
 });
 
 let shuttingDown = false;
@@ -78,7 +88,8 @@ process.on('SIGTERM', () => {
 try {
     await users.ensureIndexes();
     await sessions.ensureIndexes();
-
+    await accounts.ensureIndexes();
+    
     await app.listen({
         host: config.host,
         port: config.port
