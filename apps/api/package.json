@@ -19,7 +19,8 @@
         "test:accounts:api-integration": "node --env-file-if-exists=../../.env --test integration/account-api.integration.mjs",
         "test:ledger:integration": "node --env-file-if-exists=../../.env --test integration/ledger.integration.mjs",
         "test:balance:integration": "node --env-file-if-exists=../../.env --test integration/balance-guard.integration.mjs",
-        "test:transactions:integration": "node --env-file-if-exists=../../.env --test integration/financial-transaction.integration.mjs"
+        "test:transactions:integration": "node --env-file-if-exists=../../.env --test integration/financial-transaction.integration.mjs",
+        "test:book-transfer:integration": "node --env-file-if-exists=../../.env --test integration/book-transfer-posting.integration.mjs"
     },
     "dependencies": {
         "@fastify/cookie": "^11.1.5",
