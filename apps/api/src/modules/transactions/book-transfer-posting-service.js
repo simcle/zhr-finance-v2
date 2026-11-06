@@ -287,6 +287,41 @@ export class BookTransferPostingService {
                     }
                 );
             } catch (error) {
+
+
+                // The driver may have committed the transaction
+                // even when the final commit response is unknown.
+                // Reconcile by idempotency key before returning
+                // an ambiguous outcome to the caller.
+                if (
+                    error?.hasErrorLabel?.(
+                        'UnknownTransactionCommitResult'
+                    ) === true
+                ) {
+                    let committed;
+
+                    try {
+                        committed = await this.transactions
+                            .findByActorAndKey(lookup);
+                    } catch {
+                        // The outcome is still unknown.
+                        // Do not start a new financial posting.
+                        throw error;
+                    }
+
+                    if (committed) {
+                        return resolveReplay(
+                            committed,
+                            normalized.requestHash
+                        );
+                    }
+
+                    // Not finding the record does NOT prove
+                    // that the transaction was rolled back.
+                    // Caller must retry with the SAME key.
+                    throw error;
+                }
+
                 // The transaction has been aborted before
                 // checking for a committed idempotency result.
                 if (

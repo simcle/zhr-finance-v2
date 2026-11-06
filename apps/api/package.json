@@ -21,7 +21,8 @@
         "test:balance:integration": "node --env-file-if-exists=../../.env --test integration/balance-guard.integration.mjs",
         "test:transactions:integration": "node --env-file-if-exists=../../.env --test integration/financial-transaction.integration.mjs",
         "test:book-transfer:integration": "node --env-file-if-exists=../../.env --test integration/book-transfer-posting.integration.mjs",
-        "test:book-transfer:hardening": "node --env-file-if-exists=../../.env --test integration/book-transfer-hardening.integration.mjs"
+        "test:book-transfer:hardening": "node --env-file-if-exists=../../.env --test integration/book-transfer-hardening.integration.mjs",
+        "test:book-transfer:recovery": "node --env-file-if-exists=../../.env --test integration/book-transfer-recovery.integration.mjs"
     },
     "dependencies": {
         "@fastify/cookie": "^11.1.5",
