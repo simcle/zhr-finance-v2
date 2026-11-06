@@ -58,46 +58,95 @@ export class AllocationRepository {
         }
 
         this.client = client;
-        this.allocations = client
-            .db(databaseName)
-            .collection('allocations');
 
-        this.audits = client
-            .db(databaseName)
-            .collection('allocation_audits');
+        const db = client.db(databaseName);
+
+        this.allocations = db.collection('allocations');
+        this.audits = db.collection('allocation_audits');
+        this.hierarchyControl = db.collection(
+            'allocation_hierarchy_control'
+        );
     }
 
     async ensureIndexes() {
         await this.allocations.createIndex(
-            {
-                parentId: 1,
-                name: 1,
-                _id: 1
-            },
-            {
-                name: 'idx_allocations_parent_name'
-            }
+            { parentId: 1, name: 1, _id: 1 },
+            { name: 'idx_allocations_parent_name' }
         );
 
         await this.allocations.createIndex(
-            {
-                status: 1,
-                parentId: 1
-            },
-            {
-                name: 'idx_allocations_status_parent'
-            }
+            { status: 1, parentId: 1 },
+            { name: 'idx_allocations_status_parent' }
         );
 
         await this.audits.createIndex(
-            {
-                allocationId: 1,
-                at: -1
-            },
-            {
-                name: 'idx_allocation_audits_history'
-            }
+            { allocationId: 1, at: -1 },
+            { name: 'idx_allocation_audits_history' }
         );
+
+        await this.hierarchyControl.updateOne(
+            { _id: 'GLOBAL' },
+            {
+                $setOnInsert: {
+                    revision: 0,
+                    fenceVersion: 0
+                }
+            },
+            { upsert: true }
+        );
+    }
+
+    async acquireHierarchyFence(
+        session,
+        { mutation = false } = {}
+    ) {
+        if (!session) {
+            throw new Error(
+                'Hierarchy fence requires a MongoDB session'
+            );
+        }
+
+        const increments = {
+            fenceVersion: 1
+        };
+
+        if (mutation) {
+            increments.revision = 1;
+        }
+
+        const fence =
+            await this.hierarchyControl.findOneAndUpdate(
+                {
+                    _id: 'GLOBAL',
+                    revision: {
+                        $gte: 0,
+                        $lt: Number.MAX_SAFE_INTEGER
+                    },
+                    fenceVersion: {
+                        $gte: 0,
+                        $lt: Number.MAX_SAFE_INTEGER
+                    }
+                },
+                {
+                    $inc: increments
+                },
+                {
+                    session,
+                    returnDocument: 'after'
+                }
+            );
+
+        if (
+            !fence ||
+            !Number.isSafeInteger(fence.revision) ||
+            !Number.isSafeInteger(fence.fenceVersion)
+        ) {
+            throw new AllocationConflictError(
+                'Allocation hierarchy fence is unavailable'
+            );
+        }
+
+        return fence;
     }
 
     async create({ input, actorId }) {
@@ -123,6 +172,12 @@ export class AllocationRepository {
 
         try {
             await session.withTransaction(async () => {
+                // Shared transactional fence with policy activation.
+                await this.acquireHierarchyFence(
+                    session,
+                    { mutation: true }
+                );
+
                 if (node.parentId !== null) {
                     const parent =
                         await this.allocations.findOne(
@@ -135,9 +190,6 @@ export class AllocationRepository {
                         parent
                     });
 
-                    // Write to the same parent document
-                    // to serialize concurrent hierarchy
-                    // mutations against that parent.
                     const parentWrite =
                         await this.allocations.updateOne(
                             {
@@ -217,9 +269,12 @@ export class AllocationRepository {
             .toArray();
     }
 
-    async listHierarchy() {
+    async listHierarchy({ session } = {}) {
         const nodes = await this.allocations
-            .find({})
+            .find(
+                {},
+                session ? { session } : {}
+            )
             .sort({ name: 1, _id: 1 })
             .toArray();
 
@@ -275,8 +330,7 @@ export class AllocationRepository {
             parent.children.push(node);
         }
 
-        // Detect disconnected hierarchies, including
-        // corrupted cycles introduced outside the domain.
+        // Detect corrupted or disconnected hierarchies.
         const visited = new Set();
         const stack = [...roots];
 
@@ -322,6 +376,18 @@ export class AllocationRepository {
         try {
             return await session.withTransaction(
                 async () => {
+                    // Name affects policy snapshots.
+                    // Description does not affect policy revision.
+                    await this.acquireHierarchyFence(
+                        session,
+                        {
+                            mutation: Object.hasOwn(
+                                normalized,
+                                'name'
+                            )
+                        }
+                    );
+
                     const before =
                         await this.allocations.findOne(
                             { _id: allocationId },
@@ -376,7 +442,8 @@ export class AllocationRepository {
                             version: updated.version,
                             before: {
                                 name: before.name,
-                                description: before.description
+                                description:
+                                    before.description
                             },
                             after: {
                                 name: updated.name,
