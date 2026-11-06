@@ -1,4 +1,5 @@
 
+import { createHash } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 
 import {
@@ -11,8 +12,15 @@ import {
     TransactionValidationError
 } from './transaction-domain.js';
 
+import {
+    normalizeCashInPostingCommand
+} from './cash-in-posting-domain.js';
+
 const TRANSACTION_NO_PATTERN =
     /^BT-[0-9]{8}-[0-9A-F]{32}$/;
+
+const CASH_IN_TRANSACTION_NO_PATTERN =
+    /^CI-[0-9]{8}-[0-9A-F]{32}$/;
 
 const UUID_V4_PATTERN =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -79,6 +87,40 @@ function assertIdempotencyKey(value) {
     }
 
     return value.toLowerCase();
+}
+
+/**
+ * A canonical request fingerprint shared by Cash In posting and
+ * its idempotency replay. Deliberately excludes the active policy:
+ * retries must resolve the ORIGINAL transaction even if policy
+ * activation changes after the first successful commit.
+ */
+export function fingerprintCashInCommand(input) {
+    const normalized = normalizeCashInPostingCommand(input);
+
+    const canonical = JSON.stringify({
+        type: TRANSACTION_TYPE.CASH_IN,
+        accountId: normalized.accountId.toHexString(),
+        amount: normalized.amount,
+        origin: normalized.origin,
+        transactionAt: normalized.transactionAt.toISOString(),
+        description: normalized.description
+    });
+
+    return createHash('sha256')
+        .update(canonical, 'utf8')
+        .digest('hex');
+}
+
+function assertCashInTransactionNo(value) {
+    if (
+        typeof value !== 'string' ||
+        !CASH_IN_TRANSACTION_NO_PATTERN.test(value)
+    ) {
+        throw new TransactionValidationError(
+            'Invalid Cash In transaction number'
+        );
+    }
 }
 
 export class FinancialTransactionRepository {
@@ -148,6 +190,69 @@ export class FinancialTransactionRepository {
             amount: normalized.amount,
             idempotencyKey: normalized.idempotencyKey,
             requestHash: normalized.requestHash,
+            postedBy: actorId,
+            postedAt: new Date()
+        };
+
+        try {
+            await this.transactions.insertOne(
+                document,
+                { session }
+            );
+        } catch (error) {
+            if (error?.code === 11000) {
+                throw new FinancialTransactionConflictError();
+            }
+
+            throw error;
+        }
+
+        return document;
+    }
+
+    /**
+     * Cash In and Book Transfer share the same financial transaction
+     * collection and global (actor, idempotencyKey) uniqueness.
+     * Financial mutations must be coordinated by the posting service.
+     */
+    async createPostedCashIn({
+        input,
+        actorId,
+        transactionNo,
+        policyId,
+        policyVersion,
+        session
+    }) {
+        requireActiveTransaction(session);
+        assertObjectId(actorId, 'actorId');
+        assertObjectId(policyId, 'policyId');
+        assertCashInTransactionNo(transactionNo);
+
+        if (
+            !Number.isSafeInteger(policyVersion) ||
+            policyVersion < 1
+        ) {
+            throw new TransactionValidationError(
+                'policyVersion must be a positive safe integer'
+            );
+        }
+
+        const normalized = normalizeCashInPostingCommand(input);
+
+        const document = {
+            _id: new ObjectId(),
+            transactionNo,
+            type: TRANSACTION_TYPE.CASH_IN,
+            status: TRANSACTION_STATUS.POSTED,
+            accountId: normalized.accountId,
+            amount: normalized.amount,
+            origin: normalized.origin,
+            transactionAt: normalized.transactionAt,
+            description: normalized.description,
+            policyId,
+            policyVersion,
+            idempotencyKey: normalized.idempotencyKey,
+            requestHash: fingerprintCashInCommand(normalized),
             postedBy: actorId,
             postedAt: new Date()
         };
