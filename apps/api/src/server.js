@@ -19,6 +19,10 @@ import {
     AccountRepository
 } from './modules/accounts/account-repository.js';
 
+import {
+    BookTransferPostingService
+} from './modules/transactions/book-transfer-posting-service.js';
+
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
 
@@ -45,6 +49,11 @@ const accounts = new AccountRepository({
     databaseName: config.mongodbDatabase
 });
 
+const bookTransfers = new BookTransferPostingService({
+    client: database.client,
+    databaseName: config.mongodbDatabase
+});
+
 const app = createApp({
     checkDatabase: () => database.checkReady(),
     auth: {
@@ -52,7 +61,8 @@ const app = createApp({
         sessions,
         authConfig
     },
-    accounts
+    accounts,
+    bookTransfers
 });
 
 let shuttingDown = false;
@@ -86,9 +96,10 @@ process.on('SIGTERM', () => {
 });
 
 try {
-    await users.ensureIndexes();
+     await users.ensureIndexes();
     await sessions.ensureIndexes();
     await accounts.ensureIndexes();
+    await bookTransfers.ensureIndexes();
     
     await app.listen({
         host: config.host,

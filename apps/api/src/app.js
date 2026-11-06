@@ -17,13 +17,18 @@ import {
     registerAccountRoutes
 } from './modules/accounts/account-routes.js';
 
+import {
+    registerTransactionRoutes
+} from './modules/transactions/transaction-routes.js';
+
 const JWT_ISSUER = 'zhr-finance-v2';
 const JWT_AUDIENCE = 'zhr-finance-v2-web';
 
 export function createApp({
     checkDatabase,
     auth,
-    accounts
+    accounts,
+    bookTransfers
 } = {}) {
     const app = Fastify({
         logger: false
@@ -105,6 +110,14 @@ export function createApp({
             app.register(registerAccountRoutes, {
                 prefix: '/api/v1/accounts',
                 accounts,
+                guards,
+                allowedOrigin: authConfig.allowedOrigin
+            });
+        }
+        if (bookTransfers) {
+            app.register(registerTransactionRoutes, {
+                prefix: '/api/v1/transactions',
+                bookTransfers,
                 guards,
                 allowedOrigin: authConfig.allowedOrigin
             });
