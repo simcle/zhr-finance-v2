@@ -16,18 +16,28 @@ import {
     normalizeCashInPostingCommand
 } from './cash-in-posting-domain.js';
 
+import {
+    normalizeCashOutPostingCommand,
+    fingerprintCashOutCommand
+} from './cash-out-posting-domain.js';
+
 const TRANSACTION_NO_PATTERN =
     /^BT-[0-9]{8}-[0-9A-F]{32}$/;
 
 const CASH_IN_TRANSACTION_NO_PATTERN =
     /^CI-[0-9]{8}-[0-9A-F]{32}$/;
 
+const CASH_OUT_TRANSACTION_NO_PATTERN =
+    /^CO-[0-9]{8}-[0-9A-F]{32}$/;
+
 const UUID_V4_PATTERN =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export class FinancialTransactionConflictError extends Error {
     constructor() {
-        super('Financial transaction unique constraint violated');
+        super(
+            'Financial transaction unique constraint violated'
+        );
 
         this.name = 'FinancialTransactionConflictError';
         this.code = 'CONFLICT';
@@ -36,7 +46,9 @@ export class FinancialTransactionConflictError extends Error {
 
 export class FinancialTransactionRequiredError extends Error {
     constructor() {
-        super('Financial transaction write requires an active MongoDB transaction');
+        super(
+            'Financial transaction write requires an active MongoDB transaction'
+        );
 
         this.name = 'FinancialTransactionRequiredError';
         this.code = 'TRANSACTION_REQUIRED';
@@ -76,6 +88,32 @@ function assertTransactionNo(value) {
     return value;
 }
 
+function assertCashInTransactionNo(value) {
+    if (
+        typeof value !== 'string' ||
+        !CASH_IN_TRANSACTION_NO_PATTERN.test(value)
+    ) {
+        throw new TransactionValidationError(
+            'Invalid Cash In transaction number'
+        );
+    }
+
+    return value;
+}
+
+function assertCashOutTransactionNo(value) {
+    if (
+        typeof value !== 'string' ||
+        !CASH_OUT_TRANSACTION_NO_PATTERN.test(value)
+    ) {
+        throw new TransactionValidationError(
+            'Invalid Cash Out transaction number'
+        );
+    }
+
+    return value;
+}
+
 function assertIdempotencyKey(value) {
     if (
         typeof value !== 'string' ||
@@ -90,37 +128,27 @@ function assertIdempotencyKey(value) {
 }
 
 /**
- * A canonical request fingerprint shared by Cash In posting and
- * its idempotency replay. Deliberately excludes the active policy:
- * retries must resolve the ORIGINAL transaction even if policy
- * activation changes after the first successful commit.
+ * Cash In fingerprint excludes the active policy because
+ * idempotent replay must return the original transaction,
+ * even if the active policy has changed afterward.
  */
 export function fingerprintCashInCommand(input) {
-    const normalized = normalizeCashInPostingCommand(input);
+    const normalized =
+        normalizeCashInPostingCommand(input);
 
     const canonical = JSON.stringify({
         type: TRANSACTION_TYPE.CASH_IN,
         accountId: normalized.accountId.toHexString(),
         amount: normalized.amount,
         origin: normalized.origin,
-        transactionAt: normalized.transactionAt.toISOString(),
+        transactionAt:
+            normalized.transactionAt.toISOString(),
         description: normalized.description
     });
 
     return createHash('sha256')
         .update(canonical, 'utf8')
         .digest('hex');
-}
-
-function assertCashInTransactionNo(value) {
-    if (
-        typeof value !== 'string' ||
-        !CASH_IN_TRANSACTION_NO_PATTERN.test(value)
-    ) {
-        throw new TransactionValidationError(
-            'Invalid Cash In transaction number'
-        );
-    }
 }
 
 export class FinancialTransactionRepository {
@@ -167,6 +195,11 @@ export class FinancialTransactionRepository {
         );
     }
 
+    /**
+     * Existing Book Transfer contract.
+     *
+     * Keep its stored document format unchanged.
+     */
     async createPostedBookTransfer({
         input,
         actorId,
@@ -178,7 +211,8 @@ export class FinancialTransactionRepository {
         assertObjectId(actorId, 'actorId');
         assertTransactionNo(transactionNo);
 
-        const normalized = normalizeBookTransferCommand(input);
+        const normalized =
+            normalizeBookTransferCommand(input);
 
         const document = {
             _id: new ObjectId(),
@@ -186,7 +220,8 @@ export class FinancialTransactionRepository {
             type: TRANSACTION_TYPE.BOOK_TRANSFER,
             status: TRANSACTION_STATUS.POSTED,
             sourceAccountId: normalized.sourceAccountId,
-            destinationAccountId: normalized.destinationAccountId,
+            destinationAccountId:
+                normalized.destinationAccountId,
             amount: normalized.amount,
             idempotencyKey: normalized.idempotencyKey,
             requestHash: normalized.requestHash,
@@ -211,9 +246,10 @@ export class FinancialTransactionRepository {
     }
 
     /**
-     * Cash In and Book Transfer share the same financial transaction
-     * collection and global (actor, idempotencyKey) uniqueness.
-     * Financial mutations must be coordinated by the posting service.
+     * Existing Cash In contract.
+     *
+     * MANUAL and AUTO both use the active allocation policy.
+     * Cash In posting service coordinates all financial writes.
      */
     async createPostedCashIn({
         input,
@@ -224,6 +260,7 @@ export class FinancialTransactionRepository {
         session
     }) {
         requireActiveTransaction(session);
+
         assertObjectId(actorId, 'actorId');
         assertObjectId(policyId, 'policyId');
         assertCashInTransactionNo(transactionNo);
@@ -237,7 +274,8 @@ export class FinancialTransactionRepository {
             );
         }
 
-        const normalized = normalizeCashInPostingCommand(input);
+        const normalized =
+            normalizeCashInPostingCommand(input);
 
         const document = {
             _id: new ObjectId(),
@@ -252,7 +290,69 @@ export class FinancialTransactionRepository {
             policyId,
             policyVersion,
             idempotencyKey: normalized.idempotencyKey,
-            requestHash: fingerprintCashInCommand(normalized),
+            requestHash:
+                fingerprintCashInCommand(normalized),
+            postedBy: actorId,
+            postedAt: new Date()
+        };
+
+        try {
+            await this.transactions.insertOne(
+                document,
+                { session }
+            );
+        } catch (error) {
+            if (error?.code === 11000) {
+                throw new FinancialTransactionConflictError();
+            }
+
+            throw error;
+        }
+
+        return document;
+    }
+
+    /**
+     * New Cash Out contract.
+     *
+     * One source Physical Account and one Allocation LEAF.
+     *
+     * No allocation policy is selected for Cash Out.
+     * The posting service must atomically:
+     *  - debit the Physical Account,
+     *  - append Physical Ledger OUT,
+     *  - debit the selected Allocation LEAF,
+     *  - append Allocation Ledger OUT.
+     *
+     * This insert alone is not a completed financial posting.
+     */
+    async createPostedCashOut({
+        input,
+        actorId,
+        transactionNo,
+        session
+    }) {
+        requireActiveTransaction(session);
+
+        assertObjectId(actorId, 'actorId');
+        assertCashOutTransactionNo(transactionNo);
+
+        const normalized =
+            normalizeCashOutPostingCommand(input);
+
+        const document = {
+            _id: new ObjectId(),
+            transactionNo,
+            type: TRANSACTION_TYPE.CASH_OUT,
+            status: TRANSACTION_STATUS.POSTED,
+            accountId: normalized.accountId,
+            allocationId: normalized.allocationId,
+            amount: normalized.amount,
+            transactionAt: normalized.transactionAt,
+            description: normalized.description,
+            idempotencyKey: normalized.idempotencyKey,
+            requestHash:
+                fingerprintCashOutCommand(normalized),
             postedBy: actorId,
             postedAt: new Date()
         };
