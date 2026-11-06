@@ -23,7 +23,8 @@
         "test:book-transfer:integration": "node --env-file-if-exists=../../.env --test integration/book-transfer-posting.integration.mjs",
         "test:book-transfer:hardening": "node --env-file-if-exists=../../.env --test integration/book-transfer-hardening.integration.mjs",
         "test:book-transfer:recovery": "node --env-file-if-exists=../../.env --test integration/book-transfer-recovery.integration.mjs",
-        "test:book-transfer:api-integration": "node --env-file-if-exists=../../.env --test integration/book-transfer-api.integration.mjs"
+        "test:book-transfer:api-integration": "node --env-file-if-exists=../../.env --test integration/book-transfer-api.integration.mjs",
+        "test:allocation:integration": "node --env-file-if-exists=../../.env --test integration/allocation-repository.integration.mjs"
     },
     "dependencies": {
         "@fastify/cookie": "^11.1.5",
