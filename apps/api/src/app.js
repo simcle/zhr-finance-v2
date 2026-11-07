@@ -6,6 +6,11 @@ import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
 
 import {
+    USER_ROLE,
+    API_ERROR_CODE
+} from '@zhr-finance/contracts';
+
+import {
     createAuthGuards
 } from './modules/auth/auth-guards.js';
 
@@ -21,6 +26,10 @@ import {
     registerTransactionRoutes
 } from './modules/transactions/transaction-routes.js';
 
+import {
+    financialPostingRoutes
+} from './modules/transactions/financial-posting-routes.js';
+
 const JWT_ISSUER = 'zhr-finance-v2';
 const JWT_AUDIENCE = 'zhr-finance-v2-web';
 
@@ -28,11 +37,30 @@ export function createApp({
     checkDatabase,
     auth,
     accounts,
-    bookTransfers
+    bookTransfers,
+    financialPostings
 } = {}) {
+    // Never register financial posting endpoints without
+    // the existing authenticated application context.
+    if (financialPostings) {
+        if (
+            !auth ||
+            typeof auth.authConfig?.allowedOrigin !== 'string' ||
+            auth.authConfig.allowedOrigin.length === 0
+        ) {
+            throw new Error(
+                'Financial posting requires authentication and a configured allowed origin'
+            );
+        }
+    }
+
     const app = Fastify({
         logger: false
     });
+
+    // ========================================================
+    // HEALTH & READINESS
+    // ========================================================
 
     app.get('/health', async () => {
         return {
@@ -62,6 +90,10 @@ export function createApp({
             });
         }
     });
+
+    // ========================================================
+    // AUTHENTICATED APPLICATION
+    // ========================================================
 
     if (auth) {
         const {
@@ -99,6 +131,10 @@ export function createApp({
             sessions
         });
 
+        // ====================================================
+        // AUTH ROUTES — EXISTING
+        // ====================================================
+
         app.register(registerAuthRoutes, {
             prefix: '/api/v1/auth',
             users,
@@ -106,6 +142,11 @@ export function createApp({
             authConfig,
             guards
         });
+
+        // ====================================================
+        // PHYSICAL ACCOUNTS — EXISTING
+        // ====================================================
+
         if (accounts) {
             app.register(registerAccountRoutes, {
                 prefix: '/api/v1/accounts',
@@ -114,6 +155,11 @@ export function createApp({
                 allowedOrigin: authConfig.allowedOrigin
             });
         }
+
+        // ====================================================
+        // BOOK TRANSFER — EXISTING / LOCKED
+        // ====================================================
+
         if (bookTransfers) {
             app.register(registerTransactionRoutes, {
                 prefix: '/api/v1/transactions',
@@ -122,7 +168,98 @@ export function createApp({
                 allowedOrigin: authConfig.allowedOrigin
             });
         }
+
+        // ====================================================
+        // M02.4D3 — CASH IN, CASH OUT, REALLOCATION
+        // ====================================================
+
+        if (financialPostings) {
+            const authorizeFinancialWrite =
+                guards.authorizeRoles(
+                    USER_ROLE.ADMIN,
+                    USER_ROLE.FINANCE
+                );
+
+            async function authenticateFinancial(
+                request,
+                reply
+            ) {
+                // Sensitive financial responses must not
+                // be cached, including authorization errors.
+                reply.header(
+                    'Cache-Control',
+                    'no-store'
+                );
+
+                // Uses real JWT HttpOnly cookie and active
+                // session verification from auth-guards.js.
+                return guards.requireAuth(
+                    request,
+                    reply
+                );
+            }
+
+            async function requireFinancialOrigin(
+                request,
+                reply
+            ) {
+                if (
+                    request.headers.origin !==
+                    authConfig.allowedOrigin
+                ) {
+                    return reply
+                        .code(403)
+                        .header(
+                            'Cache-Control',
+                            'no-store'
+                        )
+                        .send({
+                            error: {
+                                code:
+                                    API_ERROR_CODE.FORBIDDEN,
+                                message:
+                                    'Request origin is not allowed.',
+                                requestId: request.id
+                            }
+                        });
+                }
+            }
+
+            const financialSecurity = {
+                authenticate: authenticateFinancial,
+
+                authorizeWrite:
+                    authorizeFinancialWrite,
+
+                verifyOrigin:
+                    requireFinancialOrigin,
+
+                getActorId(request) {
+                    // Authoritative backend session identity.
+                    // Never read actorId from request body,
+                    // URL parameters or client headers.
+                    return request.authUser?._id;
+                }
+            };
+
+            // IMPORTANT:
+            // financial-posting-routes.js already declares
+            // full /api/v1/transactions/... paths.
+            //
+            // DO NOT add a Fastify prefix here.
+            app.register(
+                financialPostingRoutes,
+                {
+                    services: financialPostings,
+                    security: financialSecurity
+                }
+            );
+        }
     }
+
+    // ========================================================
+    // NOT FOUND — EXISTING CONTRACT
+    // ========================================================
 
     app.setNotFoundHandler((request, reply) => {
         return reply.code(404).send({
@@ -133,6 +270,10 @@ export function createApp({
             }
         });
     });
+
+    // ========================================================
+    // GLOBAL ERROR HANDLER — EXISTING CONTRACT
+    // ========================================================
 
     app.setErrorHandler((error, request, reply) => {
         request.log.error(error);
