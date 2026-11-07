@@ -11,14 +11,22 @@ import {
     parseReallocationHttpCommand
 } from './financial-posting-http-contract.js';
 
+import {
+    AllocationNotFoundError
+} from '../allocations/allocation-repository.js';
+
+import {
+    AllocationPolicyNotFoundError
+} from '../allocations/allocation-policy-repository.js';
+
 const CONFLICT_CODES = new Set([
     'CONFLICT',
-    'IDEMPOTENCY_CONFLICT',
     'ACCOUNT_UNAVAILABLE',
     'ALLOCATION_UNAVAILABLE',
     'INSUFFICIENT_BALANCE',
     'INSUFFICIENT_FUNDS',
-    'BALANCE_NOT_INITIALIZED'
+    'BALANCE_NOT_INITIALIZED',
+    'BALANCE_OVERFLOW'
 ]);
 
 const ROUTES = [
@@ -78,6 +86,16 @@ function requireDate(value, fieldName) {
     return value.toISOString();
 }
 
+/**
+ * Public response allowlist.
+ *
+ * Internal fields must never be returned to clients:
+ * - postedBy
+ * - requestHash
+ * - balance guard state
+ * - ledger internal sequence
+ * - session metadata
+ */
 export function serializeFinancialPosting(
     record,
     expectedType
@@ -131,143 +149,166 @@ export function serializeFinancialPosting(
         )
     };
 
-    if (expectedType === TRANSACTION_TYPE.CASH_IN) {
-        result.accountId = requireObjectId(
-            record.accountId,
-            'accountId'
-        );
-
-        result.origin = record.origin;
-
-        result.policyId = requireObjectId(
-            record.policyId,
-            'policyId'
-        );
-
-        result.policyVersion =
-            record.policyVersion;
-
-        return result;
-    }
-
-    if (expectedType === TRANSACTION_TYPE.CASH_OUT) {
-        result.accountId = requireObjectId(
-            record.accountId,
-            'accountId'
-        );
-
-        result.allocationId = requireObjectId(
-            record.allocationId,
-            'allocationId'
-        );
-
-        return result;
-    }
-
-    if (
-        expectedType ===
-        TRANSACTION_TYPE.ALLOCATION_REALLOCATION
-    ) {
-        result.sourceAllocationId =
-            requireObjectId(
-                record.sourceAllocationId,
-                'sourceAllocationId'
+    switch (expectedType) {
+        case TRANSACTION_TYPE.CASH_IN:
+            result.accountId = requireObjectId(
+                record.accountId,
+                'accountId'
             );
 
-        result.destinationAllocationId =
-            requireObjectId(
-                record.destinationAllocationId,
-                'destinationAllocationId'
+            result.origin = record.origin;
+
+            result.policyId = requireObjectId(
+                record.policyId,
+                'policyId'
             );
 
-        return result;
-    }
+            result.policyVersion =
+                record.policyVersion;
 
-    throw new TypeError(
-        'Unsupported financial posting type'
-    );
+            return result;
+
+        case TRANSACTION_TYPE.CASH_OUT:
+            result.accountId = requireObjectId(
+                record.accountId,
+                'accountId'
+            );
+
+            result.allocationId = requireObjectId(
+                record.allocationId,
+                'allocationId'
+            );
+
+            return result;
+
+        case TRANSACTION_TYPE.ALLOCATION_REALLOCATION:
+            result.sourceAllocationId =
+                requireObjectId(
+                    record.sourceAllocationId,
+                    'sourceAllocationId'
+                );
+
+            result.destinationAllocationId =
+                requireObjectId(
+                    record.destinationAllocationId,
+                    'destinationAllocationId'
+                );
+
+            return result;
+
+        default:
+            throw new TypeError(
+                'Unsupported financial posting type'
+            );
+    }
 }
 
-export function mapFinancialPostingError(error) {
-    if (
-        error?.hasErrorLabel?.(
-            'UnknownTransactionCommitResult'
-        ) === true
-    ) {
-        return {
-            statusCode: 503,
-            body: {
-                error: {
-                    code: 'COMMIT_OUTCOME_UNKNOWN',
-                    message:
-                        'Transaction outcome could not be confirmed. Check using the same idempotency key.'
-                }
-            }
-        };
-    }
-
-    if (error?.code === 'VALIDATION_ERROR') {
-        return {
-            statusCode: 400,
-            body: {
-                error: {
-                    code: 'VALIDATION_ERROR',
-                    message: error.message
-                }
-            }
-        };
-    }
-
-    if (error?.code === 'IDEMPOTENCY_CONFLICT') {
-        return {
-            statusCode: 409,
-            body: {
-                error: {
-                    code: 'IDEMPOTENCY_CONFLICT',
-                    message:
-                        'Idempotency key has already been used for a different transaction'
-                }
-            }
-        };
-    }
-
-    if (CONFLICT_CODES.has(error?.code)) {
-        return {
-            statusCode: 409,
-            body: {
-                error: {
-                    code: error.code,
-                    message:
-                        'Financial transaction cannot be posted'
-                }
-            }
-        };
-    }
-
-    // Fail closed and do not expose unexpected
-    // database, configuration, or internal error text.
+function publicError(
+    statusCode,
+    code,
+    message
+) {
     return {
-        statusCode: 500,
+        statusCode,
         body: {
             error: {
-                code: 'INTERNAL_ERROR',
-                message: 'Internal server error'
+                code,
+                message
             }
         }
     };
 }
 
 /**
- * Registers Cash In, Cash Out, and Reallocation.
+ * This mapping is deliberately restrictive:
  *
- * Every endpoint requires:
- * - Authenticated session
- * - Write authorization (ADMIN / FINANCE)
- * - Valid Origin
- * - Trusted actor ObjectId
+ * - Known business conflicts use HTTP 409.
+ * - Known request validation uses HTTP 400.
+ * - Unknown commit outcome uses HTTP 503.
+ * - Unexpected internal failures use HTTP 500.
  *
- * Security dependencies must come from the
- * existing application authentication framework.
+ * Do not map raw MongoDB duplicate key errors
+ * directly into a successful or replayed posting.
+ */
+export function mapFinancialPostingError(error) {
+    if (
+        error?.hasErrorLabel?.(
+            'UnknownTransactionCommitResult'
+        ) === true
+    ) {
+        return publicError(
+            503,
+            'COMMIT_OUTCOME_UNKNOWN',
+            'Transaction outcome could not be confirmed. Check using the same idempotency key.'
+        );
+    }
+
+    if (error?.code === 'VALIDATION_ERROR') {
+        return publicError(
+            400,
+            'VALIDATION_ERROR',
+            error.message
+        );
+    }
+
+    if (error?.code === 'IDEMPOTENCY_CONFLICT') {
+        return publicError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            'Idempotency key has already been used for a different transaction.'
+        );
+    }
+
+    // A known unavailable Allocation or Policy is a
+    // business posting conflict, not a missing URL.
+    if (
+        error instanceof AllocationNotFoundError ||
+        error instanceof AllocationPolicyNotFoundError
+    ) {
+        return publicError(
+            409,
+            'CONFLICT',
+            'Required allocation or allocation policy is unavailable.'
+        );
+    }
+
+    if (CONFLICT_CODES.has(error?.code)) {
+        const code =
+            error.code === 'INSUFFICIENT_BALANCE'
+                ? 'INSUFFICIENT_BALANCE'
+                : 'CONFLICT';
+
+        return publicError(
+            409,
+            code,
+            'Financial transaction cannot be posted.'
+        );
+    }
+
+    // TRANSACTION_REQUIRED, unknown NOT_FOUND,
+    // unexpected MongoDB errors and all other
+    // infrastructure failures must fail closed.
+    return publicError(
+        500,
+        'INTERNAL_ERROR',
+        'Internal server error.'
+    );
+}
+
+/**
+ * Requires security hooks supplied by createApp():
+ *
+ * authenticate:
+ *   Real JWT HttpOnly cookie and active session.
+ *
+ * authorizeWrite:
+ *   ADMIN or FINANCE.
+ *
+ * verifyOrigin:
+ *   Exact configured allowed origin.
+ *
+ * getActorId:
+ *   Authenticated request.authUser._id.
  */
 export async function financialPostingRoutes(
     fastify,
@@ -318,6 +359,13 @@ export async function financialPostingRoutes(
         fastify.post(
             route.path,
             {
+                onRequest: async (request, reply) => {
+                    reply.header(
+                        'Cache-Control',
+                        'no-store'
+                    );
+                },
+
                 preHandler: [
                     authenticate,
                     authorizeWrite,
@@ -339,13 +387,14 @@ export async function financialPostingRoutes(
                         request.body
                     );
 
-                    const record = await postingMethod.call(
-                        service,
-                        {
-                            input,
-                            actorId
-                        }
-                    );
+                    const record =
+                        await postingMethod.call(
+                            service,
+                            {
+                                input,
+                                actorId
+                            }
+                        );
 
                     const data =
                         serializeFinancialPosting(
@@ -353,13 +402,14 @@ export async function financialPostingRoutes(
                             route.type
                         );
 
-                    return reply.code(201).send({
-                        data
-                    });
+                    return reply
+                        .code(201)
+                        .header(
+                            'Cache-Control',
+                            'no-store'
+                        )
+                        .send({ data });
                 } catch (error) {
-                    // Preserve the internal error in
-                    // application logging while sending
-                    // only a safe public response.
                     request.log.error(
                         { err: error },
                         'Financial posting request failed'
@@ -370,7 +420,16 @@ export async function financialPostingRoutes(
 
                     return reply
                         .code(mapped.statusCode)
-                        .send(mapped.body);
+                        .header(
+                            'Cache-Control',
+                            'no-store'
+                        )
+                        .send({
+                            error: {
+                                ...mapped.body.error,
+                                requestId: request.id
+                            }
+                        });
                 }
             }
         );
