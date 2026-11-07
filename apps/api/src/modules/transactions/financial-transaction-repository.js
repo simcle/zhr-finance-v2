@@ -21,6 +21,11 @@ import {
     fingerprintCashOutCommand
 } from './cash-out-posting-domain.js';
 
+import {
+    normalizeAllocationReallocationPostingCommand,
+    fingerprintAllocationReallocationCommand
+} from './allocation-reallocation-posting-domain.js';
+
 const TRANSACTION_NO_PATTERN =
     /^BT-[0-9]{8}-[0-9A-F]{32}$/;
 
@@ -29,6 +34,9 @@ const CASH_IN_TRANSACTION_NO_PATTERN =
 
 const CASH_OUT_TRANSACTION_NO_PATTERN =
     /^CO-[0-9]{8}-[0-9A-F]{32}$/;
+
+const ALLOCATION_REALLOCATION_NO_PATTERN =
+    /^AR-[0-9]{8}-[0-9A-F]{32}$/;
 
 const UUID_V4_PATTERN =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -114,6 +122,19 @@ function assertCashOutTransactionNo(value) {
     return value;
 }
 
+function assertAllocationReallocationNo(value) {
+    if (
+        typeof value !== 'string' ||
+        !ALLOCATION_REALLOCATION_NO_PATTERN.test(value)
+    ) {
+        throw new TransactionValidationError(
+            'Invalid Allocation Reallocation transaction number'
+        );
+    }
+
+    return value;
+}
+
 function assertIdempotencyKey(value) {
     if (
         typeof value !== 'string' ||
@@ -127,11 +148,6 @@ function assertIdempotencyKey(value) {
     return value.toLowerCase();
 }
 
-/**
- * Cash In fingerprint excludes the active policy because
- * idempotent replay must return the original transaction,
- * even if the active policy has changed afterward.
- */
 export function fingerprintCashInCommand(input) {
     const normalized =
         normalizeCashInPostingCommand(input);
@@ -195,11 +211,10 @@ export class FinancialTransactionRepository {
         );
     }
 
-    /**
-     * Existing Book Transfer contract.
-     *
-     * Keep its stored document format unchanged.
-     */
+    // ========================================================
+    // BOOK TRANSFER — EXISTING CONTRACT
+    // ========================================================
+
     async createPostedBookTransfer({
         input,
         actorId,
@@ -245,12 +260,10 @@ export class FinancialTransactionRepository {
         return document;
     }
 
-    /**
-     * Existing Cash In contract.
-     *
-     * MANUAL and AUTO both use the active allocation policy.
-     * Cash In posting service coordinates all financial writes.
-     */
+    // ========================================================
+    // CASH IN — EXISTING CONTRACT
+    // ========================================================
+
     async createPostedCashIn({
         input,
         actorId,
@@ -312,20 +325,10 @@ export class FinancialTransactionRepository {
         return document;
     }
 
-    /**
-     * New Cash Out contract.
-     *
-     * One source Physical Account and one Allocation LEAF.
-     *
-     * No allocation policy is selected for Cash Out.
-     * The posting service must atomically:
-     *  - debit the Physical Account,
-     *  - append Physical Ledger OUT,
-     *  - debit the selected Allocation LEAF,
-     *  - append Allocation Ledger OUT.
-     *
-     * This insert alone is not a completed financial posting.
-     */
+    // ========================================================
+    // CASH OUT — EXISTING CONTRACT
+    // ========================================================
+
     async createPostedCashOut({
         input,
         actorId,
@@ -372,6 +375,81 @@ export class FinancialTransactionRepository {
 
         return document;
     }
+
+    // ========================================================
+    // ALLOCATION REALLOCATION — NEW CONTRACT
+    // ========================================================
+
+    /**
+     * Creates the Financial Transaction record for an
+     * Allocation Reallocation.
+     *
+     * Requires an active MongoDB transaction session.
+     *
+     * The posting service performs the two Allocation
+     * Balance movements and their corresponding ledger
+     * entries in the same transaction.
+     *
+     * This repository method never modifies physical
+     * balances, physical ledgers or allocation policies.
+     */
+    async createPostedAllocationReallocation({
+        input,
+        actorId,
+        transactionNo,
+        session
+    }) {
+        requireActiveTransaction(session);
+
+        assertObjectId(actorId, 'actorId');
+        assertAllocationReallocationNo(transactionNo);
+
+        const normalized =
+            normalizeAllocationReallocationPostingCommand(
+                input
+            );
+
+        const document = {
+            _id: new ObjectId(),
+            transactionNo,
+            type:
+                TRANSACTION_TYPE.ALLOCATION_REALLOCATION,
+            status: TRANSACTION_STATUS.POSTED,
+            sourceAllocationId:
+                normalized.sourceAllocationId,
+            destinationAllocationId:
+                normalized.destinationAllocationId,
+            amount: normalized.amount,
+            transactionAt: normalized.transactionAt,
+            description: normalized.description,
+            idempotencyKey: normalized.idempotencyKey,
+            requestHash:
+                fingerprintAllocationReallocationCommand(
+                    normalized
+                ),
+            postedBy: actorId,
+            postedAt: new Date()
+        };
+
+        try {
+            await this.transactions.insertOne(
+                document,
+                { session }
+            );
+        } catch (error) {
+            if (error?.code === 11000) {
+                throw new FinancialTransactionConflictError();
+            }
+
+            throw error;
+        }
+
+        return document;
+    }
+
+    // ========================================================
+    // SHARED LOOKUPS
+    // ========================================================
 
     async findById(transactionId, { session } = {}) {
         assertObjectId(transactionId, 'transactionId');

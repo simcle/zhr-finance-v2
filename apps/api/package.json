@@ -29,7 +29,8 @@
         "test:allocation-policy:activation": "node --env-file-if-exists=../../.env --test integration/allocation-policy-activation.integration.mjs",
         "test:allocation-balance:integration": "node --env-file-if-exists=../../.env --test integration/allocation-balance-ledger.integration.mjs",
         "test:cash-in:integration": "node --env-file-if-exists=../../.env --test integration/cash-in-posting.integration.mjs",
-        "test:cash-out:integration": "node --env-file-if-exists=../../.env --test integration/cash-out-posting.integration.mjs"
+        "test:cash-out:integration": "node --env-file-if-exists=../../.env --test integration/cash-out-posting.integration.mjs",
+        "test:reallocation:integration": "node --env-file-if-exists=../../.env --test integration/allocation-reallocation-posting.integration.mjs"
     },
     "dependencies": {
         "@fastify/cookie": "^11.1.5",
