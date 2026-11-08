@@ -35,6 +35,10 @@ import {
     AllocationReallocationPostingService
 } from './modules/transactions/allocation-reallocation-posting-service.js';
 
+import {
+    FinancialTransactionReadRepository
+} from './modules/transactions/financial-transaction-read-repository.js';
+
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
 
@@ -47,7 +51,7 @@ if (!database.client) {
 }
 
 // ============================================================
-// AUTHENTICATION REPOSITORIES
+// AUTHENTICATION
 // ============================================================
 
 const users = new UserRepository({
@@ -61,7 +65,7 @@ const sessions = new AuthSessionRepository({
 });
 
 // ============================================================
-// PHYSICAL ACCOUNT REPOSITORY
+// PHYSICAL ACCOUNTS
 // ============================================================
 
 const accounts = new AccountRepository({
@@ -79,7 +83,7 @@ const bookTransfers = new BookTransferPostingService({
 });
 
 // ============================================================
-// M02.4D3 — FINANCIAL POSTING SERVICES
+// FINANCIAL POSTING — M02.4D / LOCKED
 // ============================================================
 
 const cashIn = new CashInPostingService({
@@ -105,6 +109,16 @@ const financialPostings = {
 };
 
 // ============================================================
+// FINANCIAL READ — M02.4E2
+// ============================================================
+
+const financialReads =
+    new FinancialTransactionReadRepository({
+        client: database.client,
+        databaseName: config.mongodbDatabase
+    });
+
+// ============================================================
 // FASTIFY APPLICATION
 // ============================================================
 
@@ -119,7 +133,8 @@ const app = createApp({
 
     accounts,
     bookTransfers,
-    financialPostings
+    financialPostings,
+    financialReads
 });
 
 // ============================================================
@@ -164,7 +179,7 @@ process.on('SIGTERM', () => {
 });
 
 // ============================================================
-// STARTUP & INDEX INITIALIZATION
+// STARTUP
 // ============================================================
 
 try {
@@ -172,16 +187,16 @@ try {
     await sessions.ensureIndexes();
     await accounts.ensureIndexes();
 
-    // Existing Book Transfer indexes.
+    // Existing financial posting indexes.
     await bookTransfers.ensureIndexes();
-
-    // Financial Posting indexes.
-    // Repositories may share financial collections;
-    // each service retains its established
-    // idempotent ensureIndexes contract.
     await cashIn.ensureIndexes();
     await cashOut.ensureIndexes();
     await reallocation.ensureIndexes();
+
+    // FinancialReads is strictly read-only.
+    // Existing transaction and ledger indexes are
+    // maintained by the posting repositories.
+    // No read-side index writes are introduced here.
 
     await app.listen({
         host: config.host,

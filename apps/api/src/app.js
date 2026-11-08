@@ -30,6 +30,10 @@ import {
     financialPostingRoutes
 } from './modules/transactions/financial-posting-routes.js';
 
+import {
+    registerFinancialReadRoutes
+} from './modules/transactions/financial-transaction-read-routes.js';
+
 const JWT_ISSUER = 'zhr-finance-v2';
 const JWT_AUDIENCE = 'zhr-finance-v2-web';
 
@@ -38,10 +42,9 @@ export function createApp({
     auth,
     accounts,
     bookTransfers,
-    financialPostings
+    financialPostings,
+    financialReads
 } = {}) {
-    // Never register financial posting endpoints without
-    // the existing authenticated application context.
     if (financialPostings) {
         if (
             !auth ||
@@ -52,6 +55,12 @@ export function createApp({
                 'Financial posting requires authentication and a configured allowed origin'
             );
         }
+    }
+
+    if (financialReads && !auth) {
+        throw new Error(
+            'Financial read routes require authentication'
+        );
     }
 
     const app = Fastify({
@@ -132,7 +141,7 @@ export function createApp({
         });
 
         // ====================================================
-        // AUTH ROUTES — EXISTING
+        // EXISTING AUTH
         // ====================================================
 
         app.register(registerAuthRoutes, {
@@ -144,7 +153,7 @@ export function createApp({
         });
 
         // ====================================================
-        // PHYSICAL ACCOUNTS — EXISTING
+        // EXISTING PHYSICAL ACCOUNTS
         // ====================================================
 
         if (accounts) {
@@ -152,12 +161,13 @@ export function createApp({
                 prefix: '/api/v1/accounts',
                 accounts,
                 guards,
-                allowedOrigin: authConfig.allowedOrigin
+                allowedOrigin:
+                    authConfig.allowedOrigin
             });
         }
 
         // ====================================================
-        // BOOK TRANSFER — EXISTING / LOCKED
+        // EXISTING BOOK TRANSFER
         // ====================================================
 
         if (bookTransfers) {
@@ -165,12 +175,13 @@ export function createApp({
                 prefix: '/api/v1/transactions',
                 bookTransfers,
                 guards,
-                allowedOrigin: authConfig.allowedOrigin
+                allowedOrigin:
+                    authConfig.allowedOrigin
             });
         }
 
         // ====================================================
-        // M02.4D3 — CASH IN, CASH OUT, REALLOCATION
+        // M02.4D — FINANCIAL POSTING (LOCKED)
         // ====================================================
 
         if (financialPostings) {
@@ -184,15 +195,11 @@ export function createApp({
                 request,
                 reply
             ) {
-                // Sensitive financial responses must not
-                // be cached, including authorization errors.
                 reply.header(
                     'Cache-Control',
                     'no-store'
                 );
 
-                // Uses real JWT HttpOnly cookie and active
-                // session verification from auth-guards.js.
                 return guards.requireAuth(
                     request,
                     reply
@@ -235,18 +242,12 @@ export function createApp({
                     requireFinancialOrigin,
 
                 getActorId(request) {
-                    // Authoritative backend session identity.
-                    // Never read actorId from request body,
-                    // URL parameters or client headers.
                     return request.authUser?._id;
                 }
             };
 
-            // IMPORTANT:
-            // financial-posting-routes.js already declares
-            // full /api/v1/transactions/... paths.
-            //
-            // DO NOT add a Fastify prefix here.
+            // Posting routes already contain full paths.
+            // Do not add a Fastify prefix.
             app.register(
                 financialPostingRoutes,
                 {
@@ -255,10 +256,25 @@ export function createApp({
                 }
             );
         }
+
+        // ====================================================
+        // M02.4E2 — FINANCIAL READ ROUTES
+        // ====================================================
+
+        if (financialReads) {
+            app.register(
+                registerFinancialReadRoutes,
+                {
+                    prefix: '/api/v1/transactions',
+                    transactions: financialReads,
+                    guards
+                }
+            );
+        }
     }
 
     // ========================================================
-    // NOT FOUND — EXISTING CONTRACT
+    // NOT FOUND — EXISTING
     // ========================================================
 
     app.setNotFoundHandler((request, reply) => {
@@ -272,7 +288,7 @@ export function createApp({
     });
 
     // ========================================================
-    // GLOBAL ERROR HANDLER — EXISTING CONTRACT
+    // GLOBAL ERROR HANDLER — EXISTING
     // ========================================================
 
     app.setErrorHandler((error, request, reply) => {
@@ -289,9 +305,11 @@ export function createApp({
                 code: statusCode === 500
                     ? 'INTERNAL_SERVER_ERROR'
                     : 'REQUEST_ERROR',
+
                 message: statusCode === 500
                     ? 'Internal server error.'
                     : error.message,
+
                 requestId: request.id
             }
         });
