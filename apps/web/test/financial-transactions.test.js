@@ -130,11 +130,11 @@ function listResponse(
     };
 }
 
+
 function ledgerEntry(dimension) {
     const entry = {
         id: ID_D,
         transactionId: ID_A,
-        transactionType: TRANSACTION_TYPE.CASH_IN,
         entryNo: 1,
         sequence: 1,
         direction: 'IN',
@@ -142,22 +142,37 @@ function ledgerEntry(dimension) {
         balanceBefore: 0,
         balanceAfter: 101,
         createdAt: POSTED_AT,
+
+        // Internal fields must not be exposed.
         createdBy: ID_B,
         internalSecret: 'PRIVATE_LEDGER'
     };
 
     if (dimension === 'physical') {
+        // Match the actual persisted Cash In
+        // Physical Ledger response.
+        //
+        // Existing backend data may omit
+        // transactionType entirely.
         return {
             ...entry,
             accountId: ID_B
         };
     }
 
-    return {
-        ...entry,
-        allocationId: ID_C
-    };
+    if (dimension === 'allocation') {
+        return {
+            ...entry,
+            transactionType: TRANSACTION_TYPE.CASH_IN,
+            allocationId: ID_C
+        };
+    }
+
+    throw new TypeError(
+        'Unsupported test ledger dimension'
+    );
 }
+
 
 function assertInvalidResponse(error) {
     assert.ok(error instanceof ApiError);
@@ -763,3 +778,183 @@ test('Transaction detail rejects a mismatched response ID', async () => {
         }
     );
 });
+
+
+// 16
+test(
+    'Physical Ledger accepts missing transactionType without synthesizing it',
+    async () => {
+        const physical = ledgerEntry('physical');
+
+        assert.equal(
+            Object.hasOwn(
+                physical,
+                'transactionType'
+            ),
+            false
+        );
+
+        await withMockFetch(
+            async () => jsonResponse({
+                ledger: {
+                    transactionId: ID_A,
+                    physicalLedger: [
+                        physical
+                    ],
+                    allocationLedger: [
+                        ledgerEntry('allocation')
+                    ]
+                }
+            }),
+            async () => {
+                const result =
+                    await getFinancialTransactionLedger(
+                        ID_A
+                    );
+
+                assert.equal(
+                    result.physicalLedger.length,
+                    1
+                );
+
+                assert.equal(
+                    result.allocationLedger.length,
+                    1
+                );
+
+                const entry = result.physicalLedger[0];
+
+                assert.equal(
+                    entry.accountId,
+                    ID_B
+                );
+
+                assert.equal(
+                    entry.balanceBefore,
+                    0
+                );
+
+                assert.equal(
+                    entry.balanceAfter,
+                    101
+                );
+
+                assert.equal(
+                    Object.hasOwn(
+                        entry,
+                        'transactionType'
+                    ),
+                    false
+                );
+
+                assert.equal(
+                    result.allocationLedger[0]
+                        .transactionType,
+                    TRANSACTION_TYPE.CASH_IN
+                );
+            }
+        );
+    }
+);
+
+// 17
+test(
+    'Physical Ledger accepts a valid transactionType when supplied',
+    async () => {
+        const physical = {
+            ...ledgerEntry('physical'),
+            transactionType: TRANSACTION_TYPE.CASH_IN
+        };
+
+        await withMockFetch(
+            async () => jsonResponse({
+                ledger: {
+                    transactionId: ID_A,
+                    physicalLedger: [physical],
+                    allocationLedger: []
+                }
+            }),
+            async () => {
+                const result =
+                    await getFinancialTransactionLedger(
+                        ID_A
+                    );
+
+                assert.equal(
+                    result.physicalLedger[0]
+                        .transactionType,
+                    TRANSACTION_TYPE.CASH_IN
+                );
+            }
+        );
+    }
+);
+
+// 18
+test(
+    'Physical Ledger rejects invalid transactionType when supplied',
+    async () => {
+        for (const value of [
+            null,
+            'UNKNOWN_TYPE',
+            123
+        ]) {
+            const physical = {
+                ...ledgerEntry('physical'),
+                transactionType: value
+            };
+
+            await withMockFetch(
+                async () => jsonResponse({
+                    ledger: {
+                        transactionId: ID_A,
+                        physicalLedger: [physical],
+                        allocationLedger: []
+                    }
+                }),
+                async () => {
+                    await assert.rejects(
+                        () =>
+                            getFinancialTransactionLedger(
+                                ID_A
+                            ),
+                        assertInvalidResponse
+                    );
+                }
+            );
+        }
+    }
+);
+
+// 19
+test(
+    'Allocation Ledger requires a valid transactionType',
+    async () => {
+        const allocation =
+            ledgerEntry('allocation');
+
+        delete allocation.transactionType;
+
+        await withMockFetch(
+            async () => jsonResponse({
+                ledger: {
+                    transactionId: ID_A,
+                    physicalLedger: [],
+                    allocationLedger: [
+                        allocation
+                    ]
+                }
+            }),
+            async () => {
+                await assert.rejects(
+                    () =>
+                        getFinancialTransactionLedger(
+                            ID_A
+                        ),
+                    assertInvalidResponse
+                );
+            }
+        );
+    }
+);
+

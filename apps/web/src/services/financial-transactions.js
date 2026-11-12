@@ -336,9 +336,15 @@ function normalizeLedgerEntry(
         !isObjectId(entry.transactionId) ||
         entry.transactionId.toLowerCase() !==
             transactionId ||
-        !isEnumValue(
-            TRANSACTION_TYPE,
-            entry.transactionType
+        !(
+            (
+                dimension === 'physical' &&
+                entry.transactionType === undefined
+            ) ||
+            isEnumValue(
+                TRANSACTION_TYPE,
+                entry.transactionType
+            )
         ) ||
         !isPositiveInteger(entry.entryNo) ||
         !isPositiveInteger(entry.sequence) ||
@@ -360,7 +366,6 @@ function normalizeLedgerEntry(
     const normalized = {
         id: requirePublicId(entry.id),
         transactionId,
-        transactionType: entry.transactionType,
         entryNo: entry.entryNo,
         sequence: entry.sequence,
         direction: entry.direction,
@@ -370,6 +375,10 @@ function normalizeLedgerEntry(
         createdAt: entry.createdAt
     };
 
+    if (entry.transactionType !== undefined) {
+        normalized.transactionType =
+            entry.transactionType;
+    }
     if (dimension === 'physical') {
         normalized.accountId =
             requirePublicId(entry.accountId);
