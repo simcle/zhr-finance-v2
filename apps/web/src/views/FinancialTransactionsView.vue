@@ -284,12 +284,20 @@
                                 class="hover:bg-slate-50"
                             >
                                 <td class="px-5 py-4">
-                                    <span
-                                        class="font-mono text-xs font-semibold text-slate-800"
+                                    
+                                    <RouterLink
+                                        :to="{
+                                            name: 'financial-transaction-detail',
+                                            params: {
+                                                id: transaction.id
+                                            }
+                                        }"
+                                        class="inline-block max-w-[280px] break-all font-mono text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                                         :title="transaction.transactionNo"
                                     >
                                         {{ transaction.transactionNo }}
-                                    </span>
+                                    </RouterLink>
+
 
                                     <div
                                         v-if="transaction.description"
@@ -398,6 +406,7 @@ import {
 } from 'vue';
 
 import {
+    RouterLink,
     useRoute,
     useRouter
 } from 'vue-router';
