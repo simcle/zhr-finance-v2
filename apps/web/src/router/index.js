@@ -7,6 +7,7 @@ import {
 import OverviewView from '../views/OverviewView.vue';
 import LoginView from '../views/LoginView.vue';
 import PhysicalAccountsView from '../views/PhysicalAccountsView.vue';
+import FinancialTransactionsView from '../views/FinancialTransactionsView.vue';
 
 const routes = [
     {
@@ -26,6 +27,14 @@ const routes = [
         path: '/accounts',
         name: 'physical-accounts',
         component: PhysicalAccountsView,
+        meta: {
+            requiresAuth: true
+        }
+    },
+    {
+        path: '/transactions',
+        name: 'financial-transactions',
+        component: FinancialTransactionsView,
         meta: {
             requiresAuth: true
         }

@@ -7,9 +7,13 @@
         <aside
             class="fixed inset-y-0 left-0 z-30 hidden w-[255px] bg-slate-900 text-slate-100 md:block"
         >
-            <div class="flex h-[59px] items-center border-b border-slate-700 px-5">
+            <div
+                class="flex h-[59px] items-center border-b border-slate-700 px-5"
+            >
                 <div>
-                    <div class="text-[15px] font-semibold tracking-wide">
+                    <div
+                        class="text-[15px] font-semibold tracking-wide"
+                    >
                         ZHR FINANCE
                     </div>
 
@@ -20,7 +24,9 @@
             </div>
 
             <nav class="p-3">
-                <div class="mb-3 px-3 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <div
+                    class="mb-3 px-3 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                >
                     Workspace
                 </div>
 
@@ -37,7 +43,9 @@
                     <span>Overview</span>
                 </RouterLink>
 
-                <div class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <div
+                    class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                >
                     Financial Operations
                 </div>
 
@@ -54,6 +62,19 @@
                     <span>Physical Accounts</span>
                 </RouterLink>
 
+                <RouterLink
+                    to="/transactions"
+                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="
+                        route.path.startsWith('/transactions')
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    "
+                >
+                    <History :size="17" />
+                    <span>Transaction History</span>
+                </RouterLink>
+
                 <div class="mt-2 space-y-1">
                     <div
                         v-for="item in upcomingMenus"
@@ -64,7 +85,9 @@
                     </div>
                 </div>
 
-                <div class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <div
+                    class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                >
                     Administration
                 </div>
 
@@ -84,14 +107,18 @@
                         class="text-slate-600"
                     />
 
-                    <span class="text-sm font-semibold text-slate-700">
+                    <span
+                        class="text-sm font-semibold text-slate-700"
+                    >
                         ZHR Finance V2
                     </span>
                 </div>
 
                 <div class="flex items-center gap-4">
                     <div class="hidden text-right sm:block">
-                        <div class="max-w-[220px] truncate text-xs font-medium text-slate-700">
+                        <div
+                            class="max-w-[220px] truncate text-xs font-medium text-slate-700"
+                        >
                             {{ auth.user?.email }}
                         </div>
 
@@ -107,7 +134,12 @@
                         @click="handleLogout"
                     >
                         <LogOut :size="15" />
-                        {{ loggingOut ? 'Keluar...' : 'Logout' }}
+
+                        {{
+                            loggingOut
+                                ? 'Keluar...'
+                                : 'Logout'
+                        }}
                     </button>
                 </div>
             </header>
@@ -131,6 +163,7 @@
 
 <script setup>
 import { ref } from 'vue';
+
 import {
     RouterLink,
     RouterView,
@@ -139,6 +172,7 @@ import {
 } from 'vue-router';
 
 import {
+    History,
     Landmark,
     LayoutDashboard,
     LogOut,
@@ -160,8 +194,7 @@ const upcomingMenus = [
     'Cash In',
     'Cash Out',
     'Book Transfer',
-    'Allocation Reallocation',
-    'Transaction History'
+    'Allocation Reallocation'
 ];
 
 async function handleLogout() {
