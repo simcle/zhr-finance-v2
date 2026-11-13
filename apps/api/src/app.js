@@ -34,6 +34,8 @@ import {
     registerFinancialReadRoutes
 } from './modules/transactions/financial-transaction-read-routes.js';
 
+import { registerCashOutTargetReadRoutes } from './modules/allocations/cash-out-target-read-routes.js';
+
 const JWT_ISSUER = 'zhr-finance-v2';
 const JWT_AUDIENCE = 'zhr-finance-v2-web';
 
@@ -43,7 +45,8 @@ export function createApp({
     accounts,
     bookTransfers,
     financialPostings,
-    financialReads
+    financialReads,
+    cashOutTargets
 } = {}) {
     if (financialPostings) {
         if (
@@ -61,6 +64,10 @@ export function createApp({
         throw new Error(
             'Financial read routes require authentication'
         );
+    }
+
+    if (cashOutTargets && !auth) {
+        throw new Error('Allocation target read routes require authentication');
     }
 
     const app = Fastify({
@@ -163,6 +170,14 @@ export function createApp({
                 guards,
                 allowedOrigin:
                     authConfig.allowedOrigin
+            });
+        }
+
+        if (cashOutTargets) {
+            app.register(registerCashOutTargetReadRoutes, {
+                prefix: '/api/v1/allocations',
+                targets: cashOutTargets,
+                guards
             });
         }
 

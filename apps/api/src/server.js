@@ -39,6 +39,8 @@ import {
     FinancialTransactionReadRepository
 } from './modules/transactions/financial-transaction-read-repository.js';
 
+import { CashOutTargetReadRepository } from './modules/allocations/cash-out-target-read-repository.js';
+
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
 
@@ -122,6 +124,11 @@ const financialReads =
 // FASTIFY APPLICATION
 // ============================================================
 
+const cashOutTargets = new CashOutTargetReadRepository({
+    client: database.client,
+    databaseName: config.mongodbDatabase
+});
+
 const app = createApp({
     checkDatabase: () => database.checkReady(),
 
@@ -134,7 +141,8 @@ const app = createApp({
     accounts,
     bookTransfers,
     financialPostings,
-    financialReads
+    financialReads,
+    cashOutTargets
 });
 
 // ============================================================
