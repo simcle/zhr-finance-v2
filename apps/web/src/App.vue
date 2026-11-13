@@ -90,6 +90,20 @@
                     <span>Cash In</span>
                 </RouterLink>
 
+                <RouterLink
+                    v-if="auth.canManageAccounts"
+                    to="/cash-out"
+                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="
+                        route.name === 'cash-out'
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    "
+                >
+                    <ArrowUpFromLine :size="17" />
+                    <span>Cash Out</span>
+                </RouterLink>
+
 
                 <div class="mt-2 space-y-1">
                     <div
@@ -193,7 +207,8 @@ import {
     LayoutDashboard,
     LogOut,
     WalletCards,
-    ArrowDownToLine
+    ArrowDownToLine,
+    ArrowUpFromLine
 } from 'lucide-vue-next';
 
 import {
@@ -208,7 +223,6 @@ const loggingOut = ref(false);
 const logoutError = ref('');
 
 const upcomingMenus = [
-    'Cash Out',
     'Book Transfer',
     'Allocation Reallocation'
 ];

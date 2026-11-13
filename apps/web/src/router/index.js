@@ -12,6 +12,7 @@ import FinancialTransactionsView from '../views/FinancialTransactionsView.vue';
 import FinancialTransactionDetailView from '../views/FinancialTransactionDetailView.vue';
 
 import CashInView from '../views/CashInView.vue';
+import CashOutView from '../views/CashOutView.vue';
 
 const routes = [
     {
@@ -42,6 +43,12 @@ const routes = [
         meta: {
             requiresAuth: true
         }
+    },
+    {
+        path: '/cash-out',
+        name: 'cash-out',
+        component: CashOutView,
+        meta: { requiresAuth: true }
     },
     {
         path: '/transactions',
