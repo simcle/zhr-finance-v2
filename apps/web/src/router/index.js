@@ -11,6 +11,8 @@ import PhysicalAccountsView from '../views/PhysicalAccountsView.vue';
 import FinancialTransactionsView from '../views/FinancialTransactionsView.vue';
 import FinancialTransactionDetailView from '../views/FinancialTransactionDetailView.vue';
 
+import CashInView from '../views/CashInView.vue';
+
 const routes = [
     {
         path: '/login',
@@ -29,6 +31,14 @@ const routes = [
         path: '/accounts',
         name: 'physical-accounts',
         component: PhysicalAccountsView,
+        meta: {
+            requiresAuth: true
+        }
+    },
+    {
+        path: '/cash-in',
+        name: 'cash-in',
+        component: CashInView,
         meta: {
             requiresAuth: true
         }

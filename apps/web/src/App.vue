@@ -75,6 +75,22 @@
                     <span>Transaction History</span>
                 </RouterLink>
 
+
+                <RouterLink
+                    v-if="auth.canManageAccounts"
+                    to="/cash-in"
+                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="
+                        route.name === 'cash-in'
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    "
+                >
+                    <ArrowDownToLine :size="17" />
+                    <span>Cash In</span>
+                </RouterLink>
+
+
                 <div class="mt-2 space-y-1">
                     <div
                         v-for="item in upcomingMenus"
@@ -176,7 +192,8 @@ import {
     Landmark,
     LayoutDashboard,
     LogOut,
-    WalletCards
+    WalletCards,
+    ArrowDownToLine
 } from 'lucide-vue-next';
 
 import {
@@ -191,7 +208,6 @@ const loggingOut = ref(false);
 const logoutError = ref('');
 
 const upcomingMenus = [
-    'Cash In',
     'Cash Out',
     'Book Transfer',
     'Allocation Reallocation'
