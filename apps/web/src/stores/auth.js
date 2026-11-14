@@ -43,6 +43,9 @@ export const useAuthStore = defineStore('auth', () => {
     const initialized = ref(false);
     const sessionError = ref(null);
 
+    // Local lifecycle identity, independent of user ID and UI request generations.
+    const sessionGeneration = ref(0);
+    const sessionEpoch = computed(() => sessionGeneration.value);
     let sessionRequest = null;
 
     const isAuthenticated = computed(() => {
@@ -67,6 +70,7 @@ export const useAuthStore = defineStore('auth', () => {
             return sessionRequest;
         }
 
+        sessionGeneration.value++;
         sessionRequest = (async () => {
             try {
                 const data = await apiRequest(
@@ -102,6 +106,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     async function login({ email, password }) {
+        sessionGeneration.value++;
         const data = await apiRequest(
             '/api/v1/auth/login',
             {
@@ -121,6 +126,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     async function logout() {
+        sessionGeneration.value++;
         try {
             await apiRequest(
                 '/api/v1/auth/logout',
@@ -143,6 +149,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     function invalidateSession() {
+        sessionGeneration.value++;
         user.value = null;
         initialized.value = true;
         sessionError.value = null;
@@ -152,6 +159,7 @@ export const useAuthStore = defineStore('auth', () => {
         user,
         initialized,
         sessionError,
+        sessionEpoch,
         isAuthenticated,
         canManageAccounts,
         restoreSession,

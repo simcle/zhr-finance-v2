@@ -121,9 +121,12 @@
                     Administration
                 </div>
 
-                <div class="mt-2 px-3 text-sm text-slate-500">
-                    Allocation Settings
-                </div>
+                <RouterLink
+                    v-if="canReadAllocationSettings(auth)"
+                    to="/allocation-settings"
+                    class="mt-2 flex h-10 items-center rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="route.name === 'allocation-settings' ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
+                >Allocation Settings</RouterLink>
             </nav>
         </aside>
 
@@ -193,6 +196,7 @@
 
 <script setup>
 import { ref } from 'vue';
+import { canReadAllocationSettings } from './services/allocation-settings-access.js';
 
 import {
     RouterLink,

@@ -13,8 +13,18 @@ import FinancialTransactionDetailView from '../views/FinancialTransactionDetailV
 
 import CashInView from '../views/CashInView.vue';
 import CashOutView from '../views/CashOutView.vue';
+import AllocationSettingsView from '../views/AllocationSettingsView.vue';
+import { useAuthStore } from '../stores/auth.js';
+import { allocationSettingsGuard } from '../services/allocation-settings-access.js';
 
 const routes = [
+    {
+        path: '/allocation-settings',
+        name: 'allocation-settings',
+        component: AllocationSettingsView,
+        meta: { requiresAuth: true },
+        beforeEnter: to => allocationSettingsGuard(useAuthStore(), to)
+    },
     {
         path: '/login',
         name: 'login',
