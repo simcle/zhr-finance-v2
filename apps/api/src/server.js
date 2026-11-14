@@ -41,6 +41,8 @@ import {
 
 import { CashOutTargetReadRepository } from './modules/allocations/cash-out-target-read-repository.js';
 
+import { AllocationSettingsReadRepository } from './modules/allocations/allocation-settings-read-repository.js';
+
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
 
@@ -129,6 +131,10 @@ const cashOutTargets = new CashOutTargetReadRepository({
     databaseName: config.mongodbDatabase
 });
 
+const allocationSettings = new AllocationSettingsReadRepository({
+    client: database.client, databaseName: config.mongodbDatabase
+});
+
 const app = createApp({
     checkDatabase: () => database.checkReady(),
 
@@ -142,7 +148,8 @@ const app = createApp({
     bookTransfers,
     financialPostings,
     financialReads,
-    cashOutTargets
+    cashOutTargets,
+    allocationSettings
 });
 
 // ============================================================
