@@ -7,10 +7,10 @@ const invalid = () => { throw new PolicyPreviewHttpValidationError('Invalid poli
 const corrupt = () => { throw new PolicyAdministrationResponseError('Invalid administration response.'); };
 const id = v => typeof v === 'string' && /^[a-f0-9]{24}$/.test(v);
 const integer = (v, min = 0) => Number.isSafeInteger(v) && v >= min;
-function exact(value, keys) {
+function exact(value, keys, optional = []) {
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) invalid();
     const descriptors = Object.getOwnPropertyDescriptors(value);
-    if (Reflect.ownKeys(descriptors).length !== keys.length || keys.some(k => !descriptors[k]?.enumerable || !Object.hasOwn(descriptors[k], 'value'))) invalid();
+    if (Reflect.ownKeys(descriptors).some(k => !keys.includes(k) && !optional.includes(k)) || Reflect.ownKeys(descriptors).some(k => !descriptors[k].enumerable || !Object.hasOwn(descriptors[k], 'value')) || keys.some(k => !descriptors[k]?.enumerable || !Object.hasOwn(descriptors[k], 'value'))) invalid();
 }
 export function parsePolicyPreview(body) {
     exact(body, ['expectedHierarchyRevision', 'amount', 'input']);
@@ -73,7 +73,31 @@ export function serializePolicyMutation(value, command) {
         !id(value.result?.targetId) || !integer(value.result.version, 1) || !integer(value.result.hierarchyRevision) ||
         !integer(value.result.activationRevision) || (command.operation === 'ACTIVATE_POLICY' && value.result.version !== command.version) ||
         (command.operation === 'CREATE_POLICY_VERSION' && (!value.changed || value.result.version !== command.expectedLastVersion + 1))) corrupt();
+    if (command.operation === 'CREATE_NODE' && (!value.changed || value.result.version !== 1)) corrupt();
+    if (command.operation === 'UPDATE_NODE_METADATA' && (!value.changed || value.result.targetId !== command.allocationId.toHexString() || value.result.version !== command.expectedNodeVersion + 1)) corrupt();
     return { requestId: value.requestId, operation: value.operation, replayed: value.replayed, historical: value.historical,
         changed: value.changed, result: { targetId: value.result.targetId, version: value.result.version,
             hierarchyRevision: value.result.hierarchyRevision, activationRevision: value.result.activationRevision } };
 }
+
+export function parseHierarchyCreation(body) {
+    exact(body, ['requestId', 'expectedHierarchyRevision', 'input']);
+    exact(body.input, ['name', 'nodeKind'], ['description', 'parentId']);
+    const input = { ...body.input };
+    if (Object.hasOwn(input, 'parentId') && input.parentId !== null) {
+        if (!id(input.parentId)) invalid();
+        input.parentId = new ObjectId(input.parentId);
+    }
+    return normalizeAdminCommand({ operation: 'CREATE_NODE', requestId: body.requestId,
+        expectedHierarchyRevision: body.expectedHierarchyRevision, input });
+}
+export function parseHierarchyMetadata(body, allocationId) {
+    exact(body, ['requestId', 'expectedHierarchyRevision', 'expectedNodeVersion', 'changes']);
+    exact(body.changes, [], ['name', 'description']);
+    if (!id(allocationId)) invalid();
+    return normalizeAdminCommand({ operation: 'UPDATE_NODE_METADATA', requestId: body.requestId,
+        expectedHierarchyRevision: body.expectedHierarchyRevision, expectedNodeVersion: body.expectedNodeVersion,
+        allocationId: new ObjectId(allocationId), changes: { ...body.changes } });
+}
+// All four M03.3 operations return the same historical receipt envelope.
+export const serializeAdministrationMutation = serializePolicyMutation;
