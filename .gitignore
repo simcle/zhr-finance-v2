@@ -12,3 +12,7 @@ coverage/
 
 .vscode/
 .idea/
+# Dedicated M03.3 test secrets, verified profiles and local evidence
+/infra/m033b/.local/
+
+/infra/m033b-per-run/.local/

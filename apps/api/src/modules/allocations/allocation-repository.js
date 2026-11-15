@@ -1,3 +1,5 @@
+import { runAllocationTransaction } from './allocation-transaction.js';
+import { adminError, expectedCounter } from './allocation-admin-domain.js';
 
 import { ObjectId } from 'mongodb';
 
@@ -42,12 +44,6 @@ function requireId(value, field) {
 function validateActor(actorId) {
     return requireId(actorId, 'allocation actor ID');
 }
-
-const TRANSACTION_OPTIONS = {
-    readPreference: 'primary',
-    readConcern: { level: 'snapshot' },
-    writeConcern: { w: 'majority' }
-};
 
 export class AllocationRepository {
     constructor({ client, databaseName }) {
@@ -98,7 +94,7 @@ export class AllocationRepository {
 
     async acquireHierarchyFence(
         session,
-        { mutation = false } = {}
+        { mutation = false, expectedHierarchyRevision } = {}
     ) {
         if (!session) {
             throw new Error(
@@ -106,6 +102,7 @@ export class AllocationRepository {
             );
         }
 
+        if (expectedHierarchyRevision !== undefined) expectedCounter(expectedHierarchyRevision);
         const increments = {
             fenceVersion: 1
         };
@@ -118,7 +115,7 @@ export class AllocationRepository {
             await this.hierarchyControl.findOneAndUpdate(
                 {
                     _id: 'GLOBAL',
-                    revision: {
+                    revision: expectedHierarchyRevision ?? {
                         $gte: 0,
                         $lt: Number.MAX_SAFE_INTEGER
                     },
@@ -141,6 +138,11 @@ export class AllocationRepository {
             !Number.isSafeInteger(fence.revision) ||
             !Number.isSafeInteger(fence.fenceVersion)
         ) {
+            if (expectedHierarchyRevision !== undefined) {
+                const current = await this.hierarchyControl.findOne({ _id: 'GLOBAL' }, { session });
+                if (!current || !Number.isSafeInteger(current.revision) || !Number.isSafeInteger(current.fenceVersion) || current.revision < 0 || current.fenceVersion < 0 || current.revision >= Number.MAX_SAFE_INTEGER || current.fenceVersion >= Number.MAX_SAFE_INTEGER) throw adminError('ADMIN_DATA_INVALID');
+                throw adminError('HIERARCHY_REVISION_CONFLICT');
+            }
             throw new AllocationConflictError(
                 'Allocation hierarchy fence is unavailable'
             );
@@ -149,7 +151,7 @@ export class AllocationRepository {
         return fence;
     }
 
-    async create({ input, actorId }) {
+    async create({ input, actorId, session, expectedHierarchyRevision, auditId }) {
         const normalized =
             normalizeCreateAllocationNode(input);
 
@@ -168,81 +170,75 @@ export class AllocationRepository {
             updatedAt: now
         };
 
-        const session = this.client.startSession();
+        return runAllocationTransaction(this.client, session, async session => {
+            // Shared transactional fence with policy activation.
+            await this.acquireHierarchyFence(
+                session,
+                { mutation: true, expectedHierarchyRevision }
+            );
 
-        try {
-            await session.withTransaction(async () => {
-                // Shared transactional fence with policy activation.
-                await this.acquireHierarchyFence(
-                    session,
-                    { mutation: true }
-                );
+            if (node.parentId !== null) {
+                const parent =
+                    await this.allocations.findOne(
+                        { _id: node.parentId },
+                        { session }
+                    );
 
-                if (node.parentId !== null) {
-                    const parent =
-                        await this.allocations.findOne(
-                            { _id: node.parentId },
-                            { session }
-                        );
+                assertValidAllocationParent({
+                    parentId: node.parentId,
+                    parent
+                });
 
-                    assertValidAllocationParent({
-                        parentId: node.parentId,
-                        parent
-                    });
-
-                    const parentWrite =
-                        await this.allocations.updateOne(
-                            {
-                                _id: node.parentId,
-                                nodeKind:
-                                    ALLOCATION_NODE_KIND.GROUP,
-                                status:
-                                    ALLOCATION_STATUS.ACTIVE
-                            },
-                            {
-                                $inc: {
-                                    hierarchyVersion: 1
-                                }
-                            },
-                            { session }
-                        );
-
-                    if (parentWrite.matchedCount !== 1) {
-                        throw new AllocationConflictError(
-                            'Allocation parent is no longer available'
-                        );
-                    }
-                }
-
-                await this.allocations.insertOne(
-                    node,
-                    { session }
-                );
-
-                await this.audits.insertOne(
-                    {
-                        allocationId: node._id,
-                        action: 'ALLOCATION_CREATED',
-                        actorId,
-                        version: node.version,
-                        before: null,
-                        after: {
-                            name: node.name,
-                            description: node.description,
-                            nodeKind: node.nodeKind,
-                            parentId: node.parentId,
-                            status: node.status
+                const parentWrite =
+                    await this.allocations.updateOne(
+                        {
+                            _id: node.parentId,
+                            nodeKind:
+                                ALLOCATION_NODE_KIND.GROUP,
+                            status:
+                                ALLOCATION_STATUS.ACTIVE
                         },
-                        at: now
-                    },
-                    { session }
-                );
-            }, TRANSACTION_OPTIONS);
+                        {
+                            $inc: {
+                                hierarchyVersion: 1
+                            }
+                        },
+                        { session }
+                    );
 
+                if (parentWrite.matchedCount !== 1) {
+                    throw new AllocationConflictError(
+                        'Allocation parent is no longer available'
+                    );
+                }
+            }
+
+            await this.allocations.insertOne(
+                node,
+                { session }
+            );
+
+            await this.audits.insertOne(
+                {
+                    ...(auditId ? { _id: auditId } : {}),
+                    allocationId: node._id,
+                    action: 'ALLOCATION_CREATED',
+                    actorId,
+                    version: node.version,
+                    before: null,
+                    after: {
+                        name: node.name,
+                        description: node.description,
+                        nodeKind: node.nodeKind,
+                        parentId: node.parentId,
+                        status: node.status
+                    },
+                    at: now
+                },
+                { session }
+            );
             return node;
-        } finally {
-            await session.endSession();
-        }
+        });
     }
 
     async findById(allocationId) {
@@ -363,7 +359,7 @@ export class AllocationRepository {
     async updateMetadata({
         allocationId,
         changes,
-        actorId
+        actorId, session, expectedHierarchyRevision, expectedNodeVersion, auditId
     }) {
         requireId(allocationId, 'allocation ID');
         validateActor(actorId);
@@ -371,97 +367,96 @@ export class AllocationRepository {
         const normalized =
             normalizeUpdateAllocationNode(changes);
 
-        const session = this.client.startSession();
-
-        try {
-            return await session.withTransaction(
-                async () => {
-                    // Name affects policy snapshots.
-                    // Description does not affect policy revision.
-                    await this.acquireHierarchyFence(
-                        session,
-                        {
-                            mutation: Object.hasOwn(
-                                normalized,
-                                'name'
-                            )
-                        }
-                    );
-
-                    const before =
-                        await this.allocations.findOne(
-                            { _id: allocationId },
-                            { session }
-                        );
-
-                    if (!before) {
-                        throw new AllocationNotFoundError();
-                    }
-
-                    const now = new Date();
-
-                    const result =
-                        await this.allocations.updateOne(
-                            {
-                                _id: allocationId,
-                                version: before.version
-                            },
-                            {
-                                $set: {
-                                    ...normalized,
-                                    updatedBy: actorId,
-                                    updatedAt: now
-                                },
-                                $inc: {
-                                    version: 1
-                                }
-                            },
-                            { session }
-                        );
-
-                    if (result.matchedCount !== 1) {
-                        throw new AllocationConflictError(
-                            'Allocation was modified concurrently'
-                        );
-                    }
-
-                    const updated = {
-                        ...before,
-                        ...normalized,
-                        version: before.version + 1,
-                        updatedBy: actorId,
-                        updatedAt: now
-                    };
-
-                    await this.audits.insertOne(
-                        {
-                            allocationId,
-                            action:
-                                'ALLOCATION_METADATA_UPDATED',
-                            actorId,
-                            version: updated.version,
-                            before: {
-                                name: before.name,
-                                description:
-                                    before.description
-                            },
-                            after: {
-                                name: updated.name,
-                                description:
-                                    updated.description
-                            },
-                            at: now
-                        },
-                        { session }
-                    );
-
-                    return updated;
-                },
-                TRANSACTION_OPTIONS
+        return runAllocationTransaction(this.client, session, async session => {
+            // Name affects policy snapshots.
+            // Description does not affect policy revision.
+            await this.acquireHierarchyFence(
+                session,
+                {
+                    expectedHierarchyRevision,
+                    mutation: Object.hasOwn(
+                        normalized,
+                        'name'
+                    )
+                }
             );
-        } finally {
-            await session.endSession();
-        }
+
+            const before =
+                await this.allocations.findOne(
+                    { _id: allocationId },
+                    { session }
+                );
+
+            if (!before) {
+                throw new AllocationNotFoundError();
+            }
+
+            if (expectedNodeVersion !== undefined) {
+                expectedCounter(expectedNodeVersion, 1);
+                if (!Number.isSafeInteger(before.version) || before.version < 1 || before.version >= Number.MAX_SAFE_INTEGER) throw adminError('ADMIN_DATA_INVALID');
+                if (before.version !== expectedNodeVersion) throw adminError('NODE_VERSION_CONFLICT');
+            }
+            const now = new Date();
+
+            const result =
+                await this.allocations.updateOne(
+                    {
+                        _id: allocationId,
+                        version: expectedNodeVersion ?? before.version
+                    },
+                    {
+                        $set: {
+                            ...normalized,
+                            updatedBy: actorId,
+                            updatedAt: now
+                        },
+                        $inc: {
+                            version: 1
+                        }
+                    },
+                    { session }
+                );
+
+            if (result.matchedCount !== 1) {
+                if (expectedNodeVersion !== undefined) throw adminError('NODE_VERSION_CONFLICT');
+                throw new AllocationConflictError(
+                    'Allocation was modified concurrently'
+                );
+            }
+
+            const updated = {
+                ...before,
+                ...normalized,
+                version: before.version + 1,
+                updatedBy: actorId,
+                updatedAt: now
+            };
+
+            await this.audits.insertOne(
+                {
+                    ...(auditId ? { _id: auditId } : {}),
+                    allocationId,
+                    action:
+                        'ALLOCATION_METADATA_UPDATED',
+                    actorId,
+                    version: updated.version,
+                    before: {
+                        name: before.name,
+                        description:
+                            before.description
+                    },
+                    after: {
+                        name: updated.name,
+                        description:
+                            updated.description
+                    },
+                    at: now
+                },
+                { session }
+            );
+
+            return updated;
+        });
     }
 
     async listAudits(allocationId) {

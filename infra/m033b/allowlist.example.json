@@ -1,0 +1,11 @@
+{
+    "kind": "zhr-m033b-isolated-v1",
+    "environment": "test",
+    "username": "zhr_m033b_test_runner",
+    "deployment": {
+        "replicaSet": "zhr_m033b_test_rs",
+        "hosts": ["127.0.0.1:27019"],
+        "processId": "REPLACE_AFTER_INDEPENDENT_DEPLOYMENT_VERIFICATION",
+        "fingerprint": "REPLACE_WITH_VERIFIED_SHA256"
+    }
+}

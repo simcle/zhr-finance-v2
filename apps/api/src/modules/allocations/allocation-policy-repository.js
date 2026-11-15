@@ -1,3 +1,5 @@
+import { runAllocationTransaction } from './allocation-transaction.js';
+import { adminError, activationRevision, expectedCounter } from './allocation-admin-domain.js';
 
 import { ObjectId } from 'mongodb';
 
@@ -187,93 +189,91 @@ export class AllocationPolicyRepository {
         );
     }
 
-    async createVersion({ input, actorId }) {
+    async createVersion({ input, actorId, session, expectedHierarchyRevision, expectedLastVersion, auditId }) {
         requireActorId(actorId);
 
-        // Create a candidate immutable snapshot.
-        // Revalidation occurs during activation.
-        const hierarchy =
-            await this.hierarchy.listHierarchy();
-
-        const snapshot =
-            normalizeAllocationPolicyDraft(
-                input,
-                hierarchy
-            );
+        // Legacy calls retain candidate-before-transaction behavior. Internal
+        // caller-session workflows validate the hierarchy within their transaction.
+        const strict = expectedHierarchyRevision !== undefined || expectedLastVersion !== undefined;
+        if (strict) { expectedCounter(expectedHierarchyRevision); expectedCounter(expectedLastVersion); }
+        const legacySnapshot = session || strict ? null : normalizeAllocationPolicyDraft(input, await this.hierarchy.listHierarchy());
 
         const policyId = new ObjectId();
         const now = new Date();
 
-        const session = this.client.startSession();
-
-        try {
-            return await session.withTransaction(
-                async () => {
-                    const state =
-                        await this.state.findOneAndUpdate(
-                            {
-                                _id: STATE_ID,
-                                lastVersion: {
-                                    $lt:
-                                        Number.MAX_SAFE_INTEGER
-                                }
-                            },
-                            {
-                                $inc: {
-                                    lastVersion: 1
-                                }
-                            },
-                            {
-                                session,
-                                returnDocument: 'after'
-                            }
-                        );
-
-                    if (
-                        !state ||
-                        !Number.isSafeInteger(
-                            state.lastVersion
-                        ) ||
-                        state.lastVersion < 1
-                    ) {
-                        throw new AllocationPolicyConflictError(
-                            'Policy version counter is unavailable'
-                        );
+        const callerSession = session;
+        return runAllocationTransaction(this.client, session, async session => {
+            let snapshot = legacySnapshot;
+            if (callerSession || strict) {
+                await this.hierarchy.acquireHierarchyFence(session, { expectedHierarchyRevision });
+                snapshot = normalizeAllocationPolicyDraft(input, await this.hierarchy.listHierarchy({ session }));
+            }
+            const state =
+                await this.state.findOneAndUpdate(
+                    {
+                        _id: STATE_ID,
+                        lastVersion: expectedLastVersion ?? {
+                            $lt:
+                                Number.MAX_SAFE_INTEGER
+                        }
+                    },
+                    {
+                        $inc: {
+                            lastVersion: 1
+                        }
+                    },
+                    {
+                        session,
+                        returnDocument: 'after'
                     }
+                );
 
-                    const policy = {
-                        _id: policyId,
-                        version: state.lastVersion,
-                        name: snapshot.name,
-                        entries: snapshot.entries,
-                        createdBy: actorId,
-                        createdAt: now
-                    };
+            if (
+                !state ||
+                !Number.isSafeInteger(
+                    state.lastVersion
+                ) ||
+                state.lastVersion < 1
+            ) {
+                if (expectedLastVersion !== undefined) {
+                    const current = await this.state.findOne({ _id: STATE_ID }, { session });
+                    if (!current || !Number.isSafeInteger(current.lastVersion) || current.lastVersion < 0 || current.lastVersion >= Number.MAX_SAFE_INTEGER) throw adminError('ADMIN_DATA_INVALID');
+                    throw adminError('POLICY_VERSION_CONFLICT');
+                }
+                throw new AllocationPolicyConflictError(
+                    'Policy version counter is unavailable'
+                );
+            }
 
-                    await this.versions.insertOne(
-                        policy,
-                        { session }
-                    );
+            const policy = {
+                _id: policyId,
+                version: state.lastVersion,
+                name: snapshot.name,
+                entries: snapshot.entries,
+                createdBy: actorId,
+                createdAt: now
+            };
 
-                    await this.audits.insertOne(
-                        {
-                            policyId,
-                            version: policy.version,
-                            action:
-                                'POLICY_VERSION_CREATED',
-                            actorId,
-                            at: now
-                        },
-                        { session }
-                    );
-
-                    return policy;
-                },
-                TRANSACTION_OPTIONS
+            await this.versions.insertOne(
+                policy,
+                { session }
             );
-        } finally {
-            await session.endSession();
-        }
+
+            await this.audits.insertOne(
+                {
+                    ...(auditId ? { _id: auditId } : {}),
+                    policyId,
+                    version: policy.version,
+                    action:
+                        'POLICY_VERSION_CREATED',
+                    actorId,
+                    at: now
+                },
+                { session }
+            );
+
+            return policy;
+        });
     }
 
     async findByVersion(version) {
@@ -310,10 +310,10 @@ export class AllocationPolicyRepository {
             .toArray();
     }
 
-    async getState() {
+    async getState({ session } = {}) {
         const state = await this.state.findOne({
             _id: STATE_ID
-        });
+        }, session ? { session } : {});
 
         if (!state) {
             throw new AllocationPolicyConflictError(
@@ -337,192 +337,203 @@ export class AllocationPolicyRepository {
             .toArray();
     }
 
-    async activateVersion({ version, actorId }) {
+    async activateVersion({ version, actorId, session, expectedHierarchyRevision, expectedActiveVersion, expectedActivationRevision, auditId }) {
         requireVersion(version);
         requireActorId(actorId);
-
-        const session = this.client.startSession();
-
-        try {
-            return await session.withTransaction(
-                async () => {
-                    // Shared fence with every Allocation mutation.
-                    const fence =
-                        await this.hierarchy
-                            .acquireHierarchyFence(session);
-
-                    const policy =
-                        await this.versions.findOne(
-                            { version },
-                            { session }
-                        );
-
-                    if (!policy) {
-                        throw new AllocationPolicyNotFoundError();
-                    }
-
-                    const currentState =
-                        await this.state.findOne(
-                            { _id: STATE_ID },
-                            { session }
-                        );
-
-                    if (!currentState) {
-                        throw new AllocationPolicyConflictError(
-                            'Policy state is unavailable'
-                        );
-                    }
-
-                    if (!Array.isArray(policy.entries)) {
-                        throw new AllocationPolicyConflictError(
-                            'Stored policy snapshot is invalid'
-                        );
-                    }
-
-                    const hierarchy =
-                        await this.hierarchy.listHierarchy({
-                            session
-                        });
-
-                    let regenerated;
-
-                    try {
-                        regenerated =
-                            normalizeAllocationPolicyDraft(
-                                {
-                                    name: policy.name,
-                                    shares: policy.entries.map(
-                                        (entry) => ({
-                                            allocationId:
-                                                entry.allocationId,
-                                            basisPoints:
-                                                entry.basisPoints
-                                        })
-                                    )
-                                },
-                                hierarchy
-                            );
-                    } catch (error) {
-                        if (
-                            error instanceof
-                            AllocationPolicyValidationError
-                        ) {
-                            throw new AllocationPolicyConflictError(
-                                'Policy no longer matches the current allocation hierarchy'
-                            );
-                        }
-
-                        throw error;
-                    }
-
-                    if (
-                        !samePolicySnapshot(
-                            policy,
-                            regenerated
-                        )
-                    ) {
-                        throw new AllocationPolicyConflictError(
-                            'Policy snapshot is outdated'
-                        );
-                    }
-
-                    // Same version + unchanged hierarchy:
-                    // return without another activation audit.
-                    if (
-                        currentState.activeVersion ===
-                            version &&
-                        currentState.activePolicyId
-                            instanceof ObjectId &&
-                        currentState.activePolicyId.equals(
-                            policy._id
-                        )
-                    ) {
-                        if (
-                            currentState
-                                .activeHierarchyRevision !==
-                            fence.revision
-                        ) {
-                            throw new AllocationPolicyConflictError(
-                                'Publish a new policy version after a hierarchy change'
-                            );
-                        }
-
-                        return {
-                            policyId: policy._id,
-                            version,
-                            hierarchyRevision:
-                                fence.revision,
-                            changed: false
-                        };
-                    }
-
-                    const previousVersion =
-                        currentState.activeVersion ?? null;
-
-                    const previousPolicyId =
-                        currentState.activePolicyId ?? null;
-
-                    const now = new Date();
-
-                    const updated =
-                        await this.state.updateOne(
-                            {
-                                _id: STATE_ID,
-                                activeVersion:
-                                    currentState.activeVersion,
-                                activePolicyId:
-                                    currentState.activePolicyId
-                            },
-                            {
-                                $set: {
-                                    activePolicyId:
-                                        policy._id,
-                                    activeVersion: version,
-                                    activeHierarchyRevision:
-                                        fence.revision,
-                                    activatedAt: now,
-                                    activatedBy: actorId
-                                }
-                            },
-                            { session }
-                        );
-
-                    if (updated.matchedCount !== 1) {
-                        throw new AllocationPolicyConflictError(
-                            'Policy activation state changed concurrently'
-                        );
-                    }
-
-                    await this.audits.insertOne(
-                        {
-                            policyId: policy._id,
-                            version,
-                            action: 'POLICY_ACTIVATED',
-                            actorId,
-                            previousPolicyId,
-                            previousVersion,
-                            newVersion: version,
-                            hierarchyRevision:
-                                fence.revision,
-                            at: now
-                        },
-                        { session }
-                    );
-
-                    return {
-                        policyId: policy._id,
-                        version,
-                        previousVersion,
-                        hierarchyRevision:
-                            fence.revision,
-                        changed: true
-                    };
-                },
-                TRANSACTION_OPTIONS
-            );
-        } finally {
-            await session.endSession();
+        if (expectedHierarchyRevision !== undefined || expectedActiveVersion !== undefined || expectedActivationRevision !== undefined) {
+            expectedCounter(expectedHierarchyRevision);
+            expectedCounter(expectedActivationRevision);
+            if (expectedActiveVersion !== null) expectedCounter(expectedActiveVersion, 1);
         }
+
+        return runAllocationTransaction(this.client, session, async session => {
+            // Shared fence with every Allocation mutation.
+            const fence =
+                await this.hierarchy
+                    .acquireHierarchyFence(session, { expectedHierarchyRevision });
+
+            const policy =
+                await this.versions.findOne(
+                    { version },
+                    { session }
+                );
+
+            if (!policy) {
+                throw new AllocationPolicyNotFoundError();
+            }
+
+            const currentState =
+                await this.state.findOne(
+                    { _id: STATE_ID },
+                    { session }
+                );
+
+            if (!currentState) {
+                throw new AllocationPolicyConflictError(
+                    'Policy state is unavailable'
+                );
+            }
+
+            const counter = activationRevision(currentState);
+            if (expectedActivationRevision !== undefined) {
+                expectedCounter(expectedActivationRevision);
+                if (counter !== expectedActivationRevision || currentState.activeVersion !== expectedActiveVersion) throw adminError('ACTIVE_POLICY_CONFLICT');
+                if (expectedActiveVersion === null ? currentState.activePolicyId !== null : !(currentState.activePolicyId instanceof ObjectId)) throw adminError('ADMIN_DATA_INVALID');
+            }
+
+            if (!Array.isArray(policy.entries)) {
+                throw new AllocationPolicyConflictError(
+                    'Stored policy snapshot is invalid'
+                );
+            }
+
+            const hierarchy =
+                await this.hierarchy.listHierarchy({
+                    session
+                });
+
+            let regenerated;
+
+            try {
+                regenerated =
+                    normalizeAllocationPolicyDraft(
+                        {
+                            name: policy.name,
+                            shares: policy.entries.map(
+                                (entry) => ({
+                                    allocationId:
+                                        entry.allocationId,
+                                    basisPoints:
+                                        entry.basisPoints
+                                })
+                            )
+                        },
+                        hierarchy
+                    );
+            } catch (error) {
+                if (
+                    error instanceof
+                    AllocationPolicyValidationError
+                ) {
+                    if (expectedHierarchyRevision !== undefined) throw adminError('POLICY_HIERARCHY_CONFLICT');
+                    throw new AllocationPolicyConflictError(
+                        'Policy no longer matches the current allocation hierarchy'
+                    );
+                }
+
+                throw error;
+            }
+
+            if (
+                !samePolicySnapshot(
+                    policy,
+                    regenerated
+                )
+            ) {
+                if (expectedHierarchyRevision !== undefined) throw adminError('POLICY_HIERARCHY_CONFLICT');
+                throw new AllocationPolicyConflictError(
+                    'Policy snapshot is outdated'
+                );
+            }
+
+            // Same version + unchanged hierarchy:
+            // return without another activation audit.
+            if (
+                currentState.activeVersion ===
+                    version &&
+                currentState.activePolicyId
+                    instanceof ObjectId &&
+                currentState.activePolicyId.equals(
+                    policy._id
+                )
+            ) {
+                if (
+                    currentState
+                        .activeHierarchyRevision !==
+                    fence.revision
+                ) {
+                    if (expectedHierarchyRevision !== undefined) throw adminError('POLICY_HIERARCHY_CONFLICT');
+                    throw new AllocationPolicyConflictError(
+                        'Publish a new policy version after a hierarchy change'
+                    );
+                }
+
+                return {
+                    policyId: policy._id,
+                    version,
+                    hierarchyRevision:
+                        fence.revision,
+                    changed: false
+                };
+            }
+
+            if (counter === Number.MAX_SAFE_INTEGER) throw adminError('ADMIN_DATA_INVALID');
+            const previousVersion =
+                currentState.activeVersion ?? null;
+
+            const previousPolicyId =
+                currentState.activePolicyId ?? null;
+
+            const now = new Date();
+
+            const updated =
+                await this.state.updateOne(
+                    {
+                        _id: STATE_ID,
+                        activeVersion:
+                            currentState.activeVersion,
+                        activePolicyId:
+                            currentState.activePolicyId,
+                        activationRevision: Object.hasOwn(currentState, 'activationRevision') ? counter : { $exists: false }
+                    },
+                    {
+                        $inc: { activationRevision: 1 },
+                        $set: {
+                            activePolicyId:
+                                policy._id,
+                            activeVersion: version,
+                            activeHierarchyRevision:
+                                fence.revision,
+                            activatedAt: now,
+                            activatedBy: actorId
+                        }
+                    },
+                    { session }
+                );
+
+            if (updated.matchedCount !== 1) {
+                if (expectedActivationRevision !== undefined) throw adminError('ACTIVE_POLICY_CONFLICT');
+                throw new AllocationPolicyConflictError(
+                    'Policy activation state changed concurrently'
+                );
+            }
+
+            await this.audits.insertOne(
+                {
+                    ...(auditId ? { _id: auditId } : {}),
+                    policyId: policy._id,
+                    version,
+                    action: 'POLICY_ACTIVATED',
+                    actorId,
+                    previousPolicyId,
+                    previousVersion,
+                    newVersion: version,
+                    hierarchyRevision:
+                        fence.revision,
+                    at: now
+                },
+                { session }
+            );
+
+            return {
+                policyId: policy._id,
+                version,
+                previousVersion,
+                hierarchyRevision:
+                    fence.revision,
+                changed: true
+            };
+        });
     }
 
     async getActiveVersion() {

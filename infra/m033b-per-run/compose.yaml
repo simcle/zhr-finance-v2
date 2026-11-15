@@ -1,0 +1,58 @@
+# REVIEW TEMPLATE ONLY. Controller fresh-create receipts are required; do not use up.
+name: ${M033B_PROJECT:?validated per-run project required}
+services:
+  mongodb:
+    image: mongo:8.0
+    container_name: ${M033B_MONGO:?validated name required}
+    restart: "no"
+    entrypoint: ["/bin/bash", "/opt/m033b/mongodb-entrypoint.sh"]
+    environment:
+      M033B_REPLICA_SET: ${M033B_REPLICA_SET:?validated replica set required}
+    volumes:
+      - data:/data/db
+      - config:/data/configdb
+      - ./mongodb-entrypoint.sh:/opt/m033b/mongodb-entrypoint.sh:ro
+    tmpfs: [/run/m033b]
+    secrets: [replica_key, bootstrap_password]
+    networks: [isolated]
+    labels:
+      com.zhr.run: ${M033B_RUN_UUID:?validated UUID required}
+  runner:
+    image: ${M033B_RUNNER_IMAGE:?reviewed digest required}
+    container_name: ${M033B_RUNNER:?validated name required}
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    secrets: [runner_password]
+    networks: [isolated]
+    labels:
+      com.zhr.run: ${M033B_RUN_UUID:?validated UUID required}
+secrets:
+  replica_key:
+    file: ${M033B_PRIVATE_DIRECTORY:?private run directory required}/replica-key
+  bootstrap_password:
+    file: ${M033B_PRIVATE_DIRECTORY:?private run directory required}/bootstrap-password
+  runner_password:
+    file: ${M033B_PRIVATE_DIRECTORY:?private run directory required}/runner-password
+volumes:
+  data:
+    name: ${M033B_DATA:?validated volume required}
+    labels:
+      com.zhr.run: ${M033B_RUN_UUID:?validated UUID required}
+  config:
+    name: ${M033B_CONFIG:?validated volume required}
+    labels:
+      com.zhr.run: ${M033B_RUN_UUID:?validated UUID required}
+networks:
+  isolated:
+    name: ${M033B_NETWORK:?validated network required}
+    labels:
+      com.zhr.run: ${M033B_RUN_UUID:?validated UUID required}
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.enable_ip_masquerade: "false"
