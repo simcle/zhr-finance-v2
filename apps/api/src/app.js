@@ -36,6 +36,8 @@ import {
 
 import { registerCashOutTargetReadRoutes } from './modules/allocations/cash-out-target-read-routes.js';
 
+import { registerPolicyAdministrationRoutes, validPolicyAdministrationOrigin } from './modules/allocations/allocation-policy-admin-routes.js';
+
 import { registerAllocationSettingsReadRoutes } from './modules/allocations/allocation-settings-read-routes.js';
 
 const JWT_ISSUER = 'zhr-finance-v2';
@@ -49,7 +51,9 @@ export function createApp({
     financialPostings,
     financialReads,
     cashOutTargets,
-    allocationSettings
+    allocationSettings,
+    allocationPolicyAdministration,
+    allocationPolicyMutations
 } = {}) {
     if (financialPostings) {
         if (
@@ -75,6 +79,11 @@ export function createApp({
 
     if (allocationSettings && !auth) {
         throw new Error('Allocation settings read routes require authentication');
+    }
+
+    if (allocationPolicyMutations && !allocationPolicyAdministration) throw new Error('Policy mutations require authenticated administration routes');
+    if (allocationPolicyAdministration && (!auth || !validPolicyAdministrationOrigin(auth.authConfig?.allowedOrigin))) {
+        throw new Error('Policy administration requires authentication and an exact configured Origin');
     }
 
     const app = Fastify({
@@ -191,6 +200,12 @@ export function createApp({
         if (allocationSettings) {
             app.register(registerAllocationSettingsReadRoutes, {
                 prefix: '/api/v1/allocations', settings: allocationSettings, guards
+            });
+        }
+
+        if (allocationPolicyAdministration) {
+            app.register(registerPolicyAdministrationRoutes, {
+                prefix: '/api/v1/allocations', settings: allocationPolicyAdministration, mutations: allocationPolicyMutations, guards, allowedOrigin: authConfig.allowedOrigin
             });
         }
 

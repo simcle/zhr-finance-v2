@@ -4,12 +4,14 @@ import { AllocationRepository, AllocationConflictError } from './allocation-repo
 import { AllocationPolicyRepository } from './allocation-policy-repository.js';
 import { normalizeCreateAllocationNode } from './allocation-domain.js';
 import { deriveAllocationBalanceHierarchy } from './allocation-balance-domain.js';
-import { distributeAllocationAmount, normalizeAllocationPolicyDraft } from './allocation-policy-domain.js';
+import { distributeAllocationAmount, normalizeAllocationPolicyDraft, AllocationPolicyValidationError } from './allocation-policy-domain.js';
+import { activationRevision, expectedCounter } from './allocation-admin-domain.js';
 
 export class AllocationSettingsQueryError extends Error {}
 export class AllocationSettingsCatalogChangedError extends Error {}
 export class AllocationSettingsDataError extends Error {}
 export class AllocationSettingsNotFoundError extends Error {}
+export class AllocationSettingsRevisionConflictError extends Error {}
 
 const POLICY_PROJECTION = { _id: 1, version: 1, name: 1, entries: 1, createdAt: 1 };
 const safeInteger = (value, min = 0) => Number.isSafeInteger(value) && value >= min;
@@ -176,9 +178,44 @@ export class AllocationSettingsReadRepository {
         });
     }
 
-    async active(query = {}) {
+    async administrationContext(query = {}) {
         parseSettingsQuery(query);
         return this.snapshot(async session => {
+            // Reuse the complete active-state validator within this SAME snapshot.
+            const active = await this.activeSnapshot(session);
+            const state = await this.policyState(session);
+            let revision;
+            try { revision = activationRevision(state); } catch { throw inconsistent(); }
+            return { hierarchyRevision: active.policyState.hierarchyRevision, lastVersion: state.lastVersion,
+                activePolicyId: active.policyState.activePolicyId, activeVersion: active.policyState.activeVersion,
+                activeHierarchyRevision: active.policyState.activeHierarchyRevision, activationRevision: revision };
+        });
+    }
+
+    async preview({ expectedHierarchyRevision, amount, input }, query = {}) {
+        parseSettingsQuery(query); expectedCounter(expectedHierarchyRevision);
+        if (!Number.isSafeInteger(amount) || amount < 0) throw new AllocationPolicyValidationError('Invalid preview amount.');
+        // Detach caller-owned draft identifiers/arrays before the first await.
+        const draft = { ...input, shares: Array.isArray(input?.shares) ? input.shares.map(share => ({ ...share,
+            allocationId: share?.allocationId instanceof ObjectId ? new ObjectId(share.allocationId.toHexString()) : share?.allocationId })) : input?.shares };
+        return this.snapshot(async session => {
+            const control = await this.control(session);
+            if (control.revision !== expectedHierarchyRevision) throw new AllocationSettingsRevisionConflictError('Hierarchy revision changed.');
+            const { hierarchy } = await this.readHierarchy(session);
+            const policy = normalizeAllocationPolicyDraft(draft, hierarchy);
+            const distribution = distributeAllocationAmount({ policy, amount });
+            return { hierarchyRevision: control.revision, amount, policy: { name: policy.name, entries: policy.entries.map(entryDto) },
+                distribution: distribution.map(entry => ({ allocationId: entry.allocationId.toHexString(), amount: entry.amount })),
+                totalAllocated: distribution.reduce((sum, entry) => sum + entry.amount, 0) };
+        });
+    }
+
+    async active(query = {}) {
+        parseSettingsQuery(query);
+        return this.snapshot(session => this.activeSnapshot(session));
+    }
+
+    async activeSnapshot(session) {
             const control = await this.control(session);
             const state = await this.policyState(session);
             await this.catalogSize(state, session);
@@ -214,6 +251,5 @@ export class AllocationSettingsReadRepository {
             return { policyState: { state: current ? 'CURRENT' : 'STALE', activePolicyId: policy.id,
                 activeVersion: policy.version, activeHierarchyRevision: state.activeHierarchyRevision,
                 hierarchyRevision: control.revision }, policy };
-        });
     }
 }

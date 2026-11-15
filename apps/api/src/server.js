@@ -41,6 +41,8 @@ import {
 
 import { CashOutTargetReadRepository } from './modules/allocations/cash-out-target-read-repository.js';
 
+import { createPolicyAdministration } from './modules/allocations/allocation-policy-admin-startup.js';
+
 import { AllocationSettingsReadRepository } from './modules/allocations/allocation-settings-read-repository.js';
 
 const config = loadConfig();
@@ -135,6 +137,8 @@ const allocationSettings = new AllocationSettingsReadRepository({
     client: database.client, databaseName: config.mongodbDatabase
 });
 
+const policyAdministration = createPolicyAdministration({ uri: config.mongodbUri, databaseName: config.mongodbDatabase });
+
 const app = createApp({
     checkDatabase: () => database.checkReady(),
 
@@ -149,7 +153,9 @@ const app = createApp({
     financialPostings,
     financialReads,
     cashOutTargets,
-    allocationSettings
+    allocationSettings,
+    allocationPolicyAdministration: allocationSettings,
+    allocationPolicyMutations: policyAdministration.service
 });
 
 // ============================================================
@@ -172,6 +178,7 @@ async function shutdown(signal) {
 
     try {
         await app.close();
+        await policyAdministration.close();
         await database.close();
 
         process.exitCode = 0;
@@ -228,6 +235,7 @@ try {
     );
 
     await app.close();
+    await policyAdministration.close();
     await database.close();
 
     process.exitCode = 1;
