@@ -49,7 +49,7 @@ async function view(options={},run){
     const snapshot=compile('../src/components/allocations/AllocationPolicySnapshot.vue',{'../../utils/allocation-settings-format.js':format});
     const component=compile('../src/views/AllocationSettingsView.vue',{
         vue:Vue,'vue-router':{useRouter:()=>({replace:async()=>{calls.navigation++;assert.equal(auth.isAuthenticated,false);if(options.navigationFails)throw new Error('navigation failed');}})},
-        '../stores/auth.js':{useAuthStore:()=>auth},'../components/allocations/AllocationPolicySnapshot.vue':{default:snapshot},
+        '../stores/auth.js':{useAuthStore:()=>auth},'../components/allocations/AllocationHierarchyAdmin.vue':{default:{render:()=>null}},'../components/allocations/AllocationPolicyAdmin.vue':{default:{render:()=>null}},'../components/allocations/AllocationPolicySnapshot.vue':{default:snapshot},
         '../services/allocation-settings.js':{allocationSettingsReader:reader},'../services/allocation-settings-access.js':access,
         '../services/allocation-settings-workspace.js':workspace,'../utils/allocation-settings-format.js':format
     });
@@ -58,7 +58,7 @@ async function view(options={},run){
         async click(label){const button=find(root,n=>n.type==='button'&&text(n).trim()===label);assert.ok(button,`Missing ${label}`);await button.props.onClick();await flush();}};
     try{await run(v);}finally{renderer.render(null,root);}
 }
-for(const role of ['ADMIN','FINANCE'])test(`${role} Vue wiring renders full hierarchy and historical snapshot without mutation controls`,async()=>view({role},async v=>{
+for(const role of ['ADMIN','FINANCE'])test(`${role} read workspace renders full hierarchy and historical snapshot without policy mutation controls`,async()=>view({role},async v=>{
     assert.match(v.text(),/Current group/);assert.match(v.text(),/Current leaf/);assert.match(v.text(),/INACTIVE/);assert.match(v.text(),/Group metadata/);
     assert.ok(v.text().includes(ROOT));assert.ok(v.text().includes(LEAF));assert.match(v.text(),/Hierarchy revision:\s*2/);assert.match(v.text(),/Node metadata version: 3/);
     assert.match(v.text(),/Level 1/);assert.match(v.text(),/Historical leaf/);assert.match(v.text(),/100%/);assert.match(v.text(),/10000 bps/);
