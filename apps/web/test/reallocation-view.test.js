@@ -1,3 +1,4 @@
+import { estimateReallocationBalances } from '../src/services/allocation-balances.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -71,7 +72,7 @@ function find(node, predicate) {
 async function flush() { await Promise.resolve(); await Promise.resolve(); await Vue.nextTick(); }
 
 async function harness(options = {}) {
-    const storageData = new Map(), calls = { posts: [], accounts: 0, allocations: 0, uuid: 0, invalidations: 0, navigation: [] };
+    const storageData = new Map(), calls = { posts: [], balances: [], accounts: 0, allocations: 0, uuid: 0, invalidations: 0, navigation: [] };
     if (options.pending) storageData.set(KEY, JSON.stringify({ userId: USER, payload: options.pending }));
     if (options.guard) storageData.set(`${KEY}:guard`, options.guard);
     const initial = new Map(storageData);
@@ -99,6 +100,12 @@ async function harness(options = {}) {
             if (options.postError) throw options.postError;
             return { id: '507f1f77bcf86cd799439030' };
         } },
+        '../services/allocation-balances.js': { estimateReallocationBalances, readAllocationBalances: async (source, destination) => {
+            calls.balances.push([source, destination]);
+            if (options.balanceHook) return options.balanceHook(source, destination);
+            if (options.balanceError) throw options.balanceError;
+            return { items: [{ allocationId: source, balance: options.sourceBalance ?? 200000 }, { allocationId: destination, balance: options.destinationBalance ?? 23000 }], snapshotAt: '2026-11-20T01:00:00.000Z' };
+        } },
         '../services/reallocation-recovery.js': { createReallocationRecovery },
         '../services/cash-out-allocations.js': { allocationPathLabel, listActiveCashOutAllocations: async () => {
             calls.allocations++; if (options.catalogError) throw options.catalogError; return [{ id: originalPayload().sourceAllocationId, name: 'Source', path: [{id: originalPayload().sourceAllocationId, name: 'Source'}] }, { id: originalPayload().destinationAllocationId, name: 'Known leaf', path: [{ id: '507f1f77bcf86cd799439040', name: 'Known group' }, { id: originalPayload().destinationAllocationId, name: 'Known leaf' }] }];
@@ -120,7 +127,7 @@ async function harness(options = {}) {
         async click(label) { const button = this.button(label); assert.ok(button, `Missing ${label} button`); await button.props.onClick(); await flush(); },
         fill() { Object.assign(state.form, { sourceAllocationId: originalPayload().sourceAllocationId, destinationAllocationId: originalPayload().destinationAllocationId,
             amount: '100000', transactionLocal: '2026-11-13T10:30', description: 'New expense' }); },
-        async review() { const form = find(root, node => node.type === 'form'); assert.ok(form); form.props.onSubmit({ preventDefault() {} }); await flush(); },
+        async review() { const form = find(root, node => node.type === 'form'); assert.ok(form); await form.props.onSubmit({ preventDefault() {} }); await flush(); },
         close() { renderer.render(null, root); }
     };
 }
@@ -159,7 +166,7 @@ test('D VIEWER cannot review, confirm or retry through actual Vue handlers', asy
     await withView({ role: 'VIEWER', pending: originalPayload() }, async view => {
         assert.equal(view.state.canPost, false); assert.equal(find(view.root, node => node.type === 'form'), null);
         assert.match(view.text(), /ADMIN dan FINANCE/);
-        view.fill(); view.state.reviewPosting();
+        view.fill(); await view.state.reviewPosting();
         // Even with a forged preview, the handler's authorization check prevents dispatch.
         view.state.preview = { ...originalPayload() }; await view.state.confirmPosting(); await view.state.retryPending();
         assert.equal(view.calls.posts.length, 0); assert.equal(view.calls.uuid, 0); assert.equal(view.calls.accounts + view.calls.allocations, 0);
@@ -221,8 +228,8 @@ test('J explicit retry sends the exact restored payload/key without catalogs or 
     });
 });
 
-test('Review identifies both paths and explicitly marks balances unavailable without inferred values', async () => {
-    await withView({}, async view => {
+test('Review identifies both paths and explicitly marks failed balance reads unavailable without inferred values', async () => {
+    await withView({balanceError: new TypeError('network')}, async view => {
         view.fill(); await view.review();
         assert.match(view.text(), /Source/); assert.match(view.text(), /Known group \/ Known leaf/);
         assert.match(view.text(), /sebelum\/sesudah.*tidak tersedia/);
@@ -274,5 +281,57 @@ test('Confirmed success displays transaction identity and hides posting form whi
         assert.equal(view.state.formLocked, true);
         view.state.preview = originalPayload(); await view.state.confirmPosting();
         assert.equal(view.calls.posts.length, 1);
+    });
+});
+
+test('Authoritative pair is refreshed before review and estimates remain outside exact posting payload',async()=>{
+    await withView({},async view=>{
+        view.fill(); await flush(); const reads=view.calls.balances.length;
+        await view.review(); assert.equal(view.calls.balances.length,reads+1);
+        assert.deepEqual(view.state.reviewEstimate,{sourceBefore:200000,sourceAfter:100000,destinationBefore:23000,destinationAfter:123000});
+        assert.match(view.text(),/Snapshot|snapshot/);assert.match(view.text(),/bukan reservasi/);
+        await view.click('Confirm & Post Reallocation');
+        assert.deepEqual(Object.keys(view.calls.posts[0]).sort(),['sourceAllocationId','destinationAllocationId','amount','transactionAt','description','idempotencyKey'].sort());
+    });
+});
+test('Insufficient snapshot source balance prevents new review and displays guidance',async()=>{
+    await withView({sourceBalance:5000},async view=>{
+        view.fill();await view.review();assert.equal(view.state.preview,null);
+        assert.match(view.text(),/tidak mencukupi/);assert.equal(view.calls.posts.length,0);assert.equal(view.calls.uuid,0);
+    });
+});
+test('Ineligible balance target requires catalog refresh, not submission',async()=>{
+    await withView({balanceError:new ApiError(409,'ALLOCATION_NOT_ELIGIBLE','Changed')},async view=>{
+        view.fill();await flush();await view.review();assert.equal(view.state.preview,null);assert.equal(view.state.catalogRequiresRefresh,true);assert.equal(view.calls.posts.length,0);
+    });
+});
+test('Restored retry does not read balances or require a balance API',async()=>{
+    const pending=originalPayload();await withView({pending,postError:new TypeError('network'),balanceError:new Error('Unavailable')},async view=>{
+        assert.equal(view.calls.balances.length,0);await view.click('Retry Same Attempt');
+        assert.equal(view.calls.balances.length,0);assert.deepEqual(view.calls.posts,[pending]);
+    });
+});
+test('Late balance response from a different pair cannot publish stale data',async()=>{
+    let complete;await withView({balanceHook:(source,destination)=>new Promise(resolve=>{complete=()=>resolve({items:[{allocationId:source,balance:999},{allocationId:destination,balance:11}],snapshotAt:'2026-11-20T01:00:00.000Z'});})},async view=>{
+        view.fill();assert.equal(view.calls.balances.length,1);const old=complete;
+        view.state.form.destinationAllocationId='';old();await flush();assert.equal(view.state.balanceSnapshot,null);assert.equal(view.state.destinationBalance,undefined);
+    });
+});
+test('Review balance request 401 invalidates session and prevents UUID/HTTP posting',async()=>{
+    await withView({balanceError:new ApiError(401,'UNAUTHORIZED','Expired')},async view=>{
+        view.fill();await flush();await view.state.reviewPosting();assert.equal(view.auth.isAuthenticated,false);assert.equal(view.calls.invalidations,1);assert.equal(view.calls.posts.length,0);assert.equal(view.calls.uuid,0);
+    });
+});
+test('Read-only 401 from an old session cannot log out a newer same-user login',async()=>{
+    let reject;await withView({balanceHook:()=>new Promise((_resolve,fail)=>{reject=fail;})},async view=>{
+        view.fill();view.auth.sessionEpoch++;reject(new ApiError(401,'UNAUTHORIZED','Old session'));await flush();
+        assert.equal(view.calls.invalidations,0);assert.equal(view.state.balanceSnapshot,null);assert.equal(view.calls.posts.length,0);
+    });
+});
+test('Review is frozen while balances refresh and a second review does not dispatch',async()=>{
+    const complete=[];await withView({balanceHook:(source,destination)=>new Promise(resolve=>{complete.push(()=>resolve({items:[{allocationId:source,balance:200000},{allocationId:destination,balance:23000}],snapshotAt:'2026-11-20T01:00:00.000Z'}));})},async view=>{
+        view.fill();const reviewing=view.state.reviewPosting();assert.equal(view.state.formLocked,true);const count=view.calls.balances.length;
+        await view.state.reviewPosting();assert.equal(view.calls.balances.length,count);assert.equal(view.calls.uuid,0);assert.equal(view.calls.posts.length,0);
+        complete.forEach(fn=>fn());await reviewing;assert.ok(view.state.preview);
     });
 });

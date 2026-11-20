@@ -154,6 +154,15 @@
                         <p v-if="allocationError" role="alert" class="mt-2 text-xs text-red-600">{{ allocationError }}</p>
                     </div>
 
+                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4 text-sm" aria-label="Saldo Allocation">
+                        <p>Saldo tersedia sumber: <strong>{{ sourceBalance === undefined ? 'Tidak tersedia' : formatRupiah(sourceBalance) }}</strong></p>
+                        <p>Saldo terkini tujuan: <strong>{{ destinationBalance === undefined ? 'Tidak tersedia' : formatRupiah(destinationBalance) }}</strong></p>
+                        <p v-if="balanceSnapshot" class="mt-2 text-xs text-slate-500">Snapshot dibaca: {{ utcToWibLocal(balanceSnapshot.snapshotAt).replace('T', ' ') }} WIB.</p>
+                        <p v-if="balanceLoading" role="status" class="mt-2 text-xs text-slate-500">Memuat snapshot saldo...</p>
+                        <p v-if="balanceError" class="mt-2 text-xs text-amber-800">{{ balanceError }}</p>
+                        <p v-if="balanceGuidance" class="mt-2 text-xs text-amber-800">{{ balanceGuidance }}</p>
+                        <p class="mt-2 text-xs text-slate-500">Snapshot, bukan reservasi dana. Saldo disegarkan sebelum review; backend memvalidasi ulang saat posting.</p>
+                    </div>
                     <div>
                         <label
                             for="reallocation-amount"
@@ -252,8 +261,8 @@
 
                         <p class="mt-1 text-xs leading-5 text-slate-600">
                             Allocation sumber berkurang dan tujuan bertambah dengan nominal yang sama.
-                            Rekening fisik tidak berubah. Saldo sumber/tujuan dan before/after tidak tersedia dari API.
-                            Backend memvalidasi kecukupan saldo saat posting.
+                            Rekening fisik tidak berubah.
+                            Saldo adalah snapshot, bukan reservasi dana. Backend memvalidasi kecukupan saldo saat posting.
                         </p>
                     </div>
 
@@ -269,7 +278,7 @@
                             "
                             class="h-10 rounded-sm bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            Review Reallocation
+                            {{ reviewing ? 'Memuat saldo...' : 'Review Reallocation' }}
                         </button>
                     </div>
                 </form>
@@ -326,7 +335,12 @@
                     </div>
                 </div>
 
-                <p class="mx-6 mb-4 text-sm text-slate-600">Saldo sumber dan tujuan (sebelum/sesudah): tidak tersedia. Backend memeriksa kecukupan saldo. Rekening fisik tidak berubah.</p>
+                <dl v-if="reviewEstimate" class="mx-6 mb-4 grid gap-3 text-sm sm:grid-cols-2" aria-label="Estimasi saldo">
+                    <div><dt>Saldo sumber: sebelum → estimasi sesudah</dt><dd class="font-medium">{{ formatRupiah(reviewEstimate.sourceBefore) }} → {{ formatRupiah(reviewEstimate.sourceAfter) }}</dd></div>
+                    <div><dt>Saldo tujuan: sebelum → estimasi sesudah</dt><dd class="font-medium">{{ formatRupiah(reviewEstimate.destinationBefore) }} → {{ formatRupiah(reviewEstimate.destinationAfter) }}</dd></div>
+                </dl>
+                <p v-else class="mx-6 mb-4 text-sm text-amber-800">Saldo sumber dan tujuan (sebelum/sesudah): tidak tersedia. Backend memeriksa kecukupan saldo.</p>
+                <p class="mx-6 mb-4 text-xs text-slate-600">Saldo adalah snapshot, bukan reservasi dana; dapat berubah sebelum posting. Backend tetap memvalidasi saldo saat posting. Rekening fisik tidak berubah.</p>
 
                 <div class="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-6 py-4">
                     <button
@@ -361,7 +375,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { LoaderCircle } from 'lucide-vue-next';
 import { USER_ROLE } from '@zhr-finance/contracts';
@@ -372,6 +386,7 @@ import { ReallocationValidationError, postReallocation } from '../services/reall
 import { createReallocationRecovery } from '../services/reallocation-recovery.js';
 import { listActiveCashOutAllocations, allocationPathLabel } from '../services/cash-out-allocations.js';
 import { currentWibLocal, utcToWibLocal } from '../utils/cash-in-wib.js';
+import { readAllocationBalances, estimateReallocationBalances } from '../services/allocation-balances.js';
 import { buildReallocationReview } from '../utils/reallocation-review.js';
 import { formatRupiah } from '../utils/money.js';
 
@@ -398,6 +413,12 @@ const loadingAllocations = ref(false);
 const allocationError = ref(''), errorMessage = ref('');
 const preview = ref(null);
 const catalogRequiresRefresh = ref(false);
+const balanceSnapshot = ref(null), balanceLoading = ref(false), balanceError = ref('');
+const reviewing = ref(false), reviewEstimate = ref(null);
+let balanceRequest = 0;
+const sourceBalance = computed(() => balanceSnapshot.value?.items.find(row => row.allocationId === form.sourceAllocationId)?.balance);
+const destinationBalance = computed(() => balanceSnapshot.value?.items.find(row => row.allocationId === form.destinationAllocationId)?.balance);
+const balanceGuidance = computed(() => estimateReallocationBalances(balanceSnapshot.value, { ...form, amount: /^[1-9]\d*$/.test(form.amount) ? Number(form.amount) : NaN })?.error || '');
 const pendingAttempt = computed(() => recovery.state.pending);
 const pendingDateWib = computed(() => {
     const timestamp = pendingAttempt.value?.transactionAt;
@@ -409,7 +430,7 @@ const submitting = computed(() => recovery.state.submitting);
 const blocked = computed(() => recovery.state.blocked);
 const blockedMessage = computed(() => recovery.state.message);
 const canPost = computed(() => mounted.value && auth.isAuthenticated && auth.sessionEpoch === recoveryEpoch && auth.user?.id === recoveryUser && [USER_ROLE.ADMIN, USER_ROLE.FINANCE].includes(auth.user?.role));
-const formLocked = computed(() => blocked.value || !!recovery.state.confirmedId || submitting.value || preview.value !== null || pendingAttempt.value !== null);
+const formLocked = computed(() => reviewing.value || blocked.value || !!recovery.state.confirmedId || submitting.value || preview.value !== null || pendingAttempt.value !== null);
 const selectedSource = computed(() => allocations.value.find(node => node.id === form.sourceAllocationId));
 const selectedAllocation = computed(() => allocations.value.find(node => node.id === form.destinationAllocationId));
 const allocationOptions = computed(() => [
@@ -445,15 +466,57 @@ async function loadAllocations() {
     } finally { loadingAllocations.value = false; }
 }
 
-function reviewPosting() {
+async function refreshBalances() {
+    const request = ++balanceRequest;
+    const sourceId = form.sourceAllocationId, destinationId = form.destinationAllocationId;
+    balanceSnapshot.value = null;
+    balanceError.value = '';
+    balanceLoading.value = false;
+    if (!canPost.value || pendingAttempt.value || blocked.value || !sourceId || !destinationId || sourceId === destinationId) return false;
+    balanceLoading.value = true;
+    const current = () => request === balanceRequest && canPost.value && sourceId === form.sourceAllocationId && destinationId === form.destinationAllocationId;
+    try {
+        const snapshot = await readAllocationBalances(sourceId, destinationId);
+        if (!current()) return false;
+        balanceSnapshot.value = snapshot;
+        return true;
+    } catch (error) {
+        if (!current()) return false;
+        if (error instanceof ApiError && error.status === 401) await invalidateSession();
+        else if (error instanceof ApiError && error.status === 409) {
+            catalogRequiresRefresh.value = true;
+            balanceError.value = 'Allocation tidak lagi memenuhi syarat. Refresh Allocations sebelum melanjutkan.';
+        } else balanceError.value = 'Saldo tidak tersedia. Kecukupan saldo tetap diperiksa backend saat posting.';
+        return false;
+    } finally { if (request === balanceRequest) balanceLoading.value = false; }
+}
+
+watch([() => form.sourceAllocationId, () => form.destinationAllocationId], () => {
+    if (formLocked.value) return;
+    void refreshBalances();
+}, { flush: 'sync' });
+
+async function reviewPosting() {
     if (!canPost.value || formLocked.value || loadingAllocations.value || allocationError.value || catalogRequiresRefresh.value) return;
     errorMessage.value = '';
     for (const key of Object.keys(fieldErrors)) fieldErrors[key] = '';
-    try { preview.value = buildReallocationReview(form, allocations.value); }
+    let draft;
+    try { draft = buildReallocationReview(form, allocations.value); }
     catch (error) {
         if (error instanceof ReallocationValidationError && Object.hasOwn(fieldErrors, error.field)) fieldErrors[error.field] = error.message;
         else errorMessage.value = 'Gagal memvalidasi Reallocation.';
+        return;
     }
+    const originalForm = JSON.stringify(form);
+    reviewing.value = true;
+    try {
+        await refreshBalances();
+        if (!canPost.value || JSON.stringify(form) !== originalForm || catalogRequiresRefresh.value || pendingAttempt.value || blocked.value) return;
+        const estimate = estimateReallocationBalances(balanceSnapshot.value, draft);
+        if (estimate?.error) { fieldErrors.amount = estimate.error; return; }
+        reviewEstimate.value = estimate;
+        preview.value = draft;
+    } finally { reviewing.value = false; }
 }
 
 async function sendAttempt() {

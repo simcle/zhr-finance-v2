@@ -34,6 +34,7 @@ import {
     registerFinancialReadRoutes
 } from './modules/transactions/financial-transaction-read-routes.js';
 
+import { registerAllocationBalanceReadRoutes } from './modules/allocations/allocation-balance-read-routes.js';
 import { registerCashOutTargetReadRoutes } from './modules/allocations/cash-out-target-read-routes.js';
 
 import { registerPolicyAdministrationRoutes, validPolicyAdministrationOrigin } from './modules/allocations/allocation-policy-admin-routes.js';
@@ -51,6 +52,7 @@ export function createApp({
     financialPostings,
     financialReads,
     cashOutTargets,
+    allocationBalances,
     allocationSettings,
     allocationPolicyAdministration,
     allocationPolicyMutations
@@ -72,6 +74,8 @@ export function createApp({
             'Financial read routes require authentication'
         );
     }
+
+    if (allocationBalances && !auth) throw new Error('Allocation balance reads require authentication');
 
     if (cashOutTargets && !auth) {
         throw new Error('Allocation target read routes require authentication');
@@ -187,6 +191,10 @@ export function createApp({
                 allowedOrigin:
                     authConfig.allowedOrigin
             });
+        }
+
+        if (allocationBalances) {
+            app.register(registerAllocationBalanceReadRoutes, { prefix: '/api/v1/allocations', balances: allocationBalances, guards });
         }
 
         if (cashOutTargets) {
