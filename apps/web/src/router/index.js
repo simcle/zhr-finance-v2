@@ -13,11 +13,15 @@ import FinancialTransactionDetailView from '../views/FinancialTransactionDetailV
 
 import CashInView from '../views/CashInView.vue';
 import CashOutView from '../views/CashOutView.vue';
+import ReallocationView from '../views/ReallocationView.vue';
+import { reallocationGuard } from '../services/reallocation-access.js';
 import AllocationSettingsView from '../views/AllocationSettingsView.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { allocationSettingsGuard } from '../services/allocation-settings-access.js';
 
 const routes = [
+    { path: '/reallocation', name: 'reallocation', component: ReallocationView,
+      meta: { requiresAuth: true }, beforeEnter: to => reallocationGuard(useAuthStore(), to) },
     {
         path: '/allocation-settings',
         name: 'allocation-settings',

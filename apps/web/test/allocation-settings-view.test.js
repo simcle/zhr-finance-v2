@@ -1,3 +1,4 @@
+import { reallocationGuard } from '../src/services/reallocation-access.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -135,7 +136,8 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
     const imports = {
         'vue-router': { createWebHistory: () => ({}), createRouter: options => options },
         '../stores/auth.js': { useAuthStore: () => auth },
-        '../services/allocation-settings-access.js': access
+        '../services/allocation-settings-access.js': access,
+        '../services/reallocation-access.js': { reallocationGuard }
     };
     const code = source.replace(/import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/g, (_match, bindings, path) => {
         if (path.endsWith('.vue')) return `const ${bindings.trim()} = {};`;
