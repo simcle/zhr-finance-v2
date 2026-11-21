@@ -13,6 +13,8 @@ import FinancialTransactionDetailView from '../views/FinancialTransactionDetailV
 
 import CashInView from '../views/CashInView.vue';
 import CashOutView from '../views/CashOutView.vue';
+import BookTransferView from '../views/BookTransferView.vue';
+import { bookTransferGuard } from '../services/book-transfer-access.js';
 import ReallocationView from '../views/ReallocationView.vue';
 import { reallocationGuard } from '../services/reallocation-access.js';
 import AllocationSettingsView from '../views/AllocationSettingsView.vue';
@@ -20,6 +22,8 @@ import { useAuthStore } from '../stores/auth.js';
 import { allocationSettingsGuard } from '../services/allocation-settings-access.js';
 
 const routes = [
+    { path: '/book-transfer', name: 'book-transfer', component: BookTransferView,
+      meta: { requiresAuth: true }, beforeEnter: to => bookTransferGuard(useAuthStore(), to) },
     { path: '/reallocation', name: 'reallocation', component: ReallocationView,
       meta: { requiresAuth: true }, beforeEnter: to => reallocationGuard(useAuthStore(), to) },
     {

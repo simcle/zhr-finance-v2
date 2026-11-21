@@ -118,6 +118,20 @@
                     <span>Reallocation</span>
                 </RouterLink>
 
+                <RouterLink
+                    v-if="auth.canManageAccounts"
+                    to="/book-transfer"
+                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :class="
+                        route.name === 'book-transfer'
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    "
+                >
+                    <ArrowUpFromLine :size="17" />
+                    <span>Book Transfer</span>
+                </RouterLink>
+
 
                 <div class="mt-2 space-y-1">
                     <div
@@ -240,9 +254,7 @@ const auth = useAuthStore();
 const loggingOut = ref(false);
 const logoutError = ref('');
 
-const upcomingMenus = [
-    'Book Transfer'
-];
+const upcomingMenus = [];
 
 async function handleLogout() {
     if (loggingOut.value) {
