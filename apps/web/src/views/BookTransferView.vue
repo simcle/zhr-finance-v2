@@ -128,9 +128,6 @@
                             :options="accountOptions"
                             :disabled="formLocked || loadingAccounts"
                         />
-                        <p v-if="selectedDestination" class="mt-2 break-words text-xs text-slate-600">
-                            {{ `${selectedDestination.code} — ${selectedDestination.name}` }}
-                        </p>
                         <p v-if="fieldErrors.destinationAccountId" role="alert" class="mt-2 text-xs text-red-600">
                             {{ fieldErrors.destinationAccountId }}
                         </p>
@@ -146,6 +143,15 @@
                         <p v-if="accountError" role="alert" class="mt-2 text-xs text-red-600">{{ accountError }}</p>
                     </div>
 
+                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4 text-sm" aria-label="Saldo Physical Account">
+                        <p>Saldo tersedia sumber: <strong>{{ sourceBalance === undefined ? 'Tidak tersedia' : formatRupiah(sourceBalance) }}</strong></p>
+                        <p>Saldo terkini tujuan: <strong>{{ destinationBalance === undefined ? 'Tidak tersedia' : formatRupiah(destinationBalance) }}</strong></p>
+                        <p v-if="balanceSnapshot" class="mt-2 text-xs text-slate-500">Snapshot dibaca: {{ utcToWibLocal(balanceSnapshot.snapshotAt).replace('T', ' ') }} WIB.</p>
+                        <p v-if="balanceLoading" role="status" class="mt-2 text-xs text-slate-500">Memuat snapshot saldo...</p>
+                        <p v-if="balanceError" class="mt-2 text-xs text-amber-800">{{ balanceError }}</p>
+                        <p v-if="balanceGuidance" class="mt-2 text-xs text-amber-800">{{ balanceGuidance }}</p>
+                        <p class="mt-2 text-xs text-slate-500">Snapshot, bukan reservasi dana. Saldo disegarkan sebelum review; backend memvalidasi ulang saat posting.</p>
+                    </div>
                     <div>
                         <label
                             for="book-transfer-amount"
@@ -186,7 +192,7 @@
 
                         <p class="mt-1 text-xs leading-5 text-slate-600">
                             Saldo rekening sumber berkurang dan tujuan bertambah dengan nominal yang sama. Total dana fisik tetap; saldo dan ledger Allocation tidak terpengaruh.
-                            Saldo sumber/tujuan dan estimasi sebelum/sesudah tidak tersedia. Waktu transaksi ditetapkan server.
+                            Saldo yang ditampilkan adalah snapshot, bukan reservasi dana. Waktu transaksi ditetapkan server.
                             Backend memvalidasi kecukupan saldo saat posting.
                         </p>
                     </div>
@@ -203,7 +209,7 @@
                             "
                             class="h-10 rounded-sm bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            Review Book Transfer
+                            {{ reviewing ? 'Memuat saldo...' : 'Review Book Transfer' }}
                         </button>
                     </div>
                 </form>
@@ -247,7 +253,12 @@
 
                 </div>
 
-                <p class="mx-6 mb-4 text-sm text-slate-600">Saldo sumber dan tujuan (sebelum/sesudah): tidak tersedia. Backend memeriksa kecukupan saldo. Total dana fisik tetap; saldo Allocation tidak berubah.</p>
+                <dl v-if="reviewEstimate" class="mx-6 mb-4 grid gap-3 text-sm sm:grid-cols-2" aria-label="Estimasi saldo">
+                    <div><dt>Saldo sumber: sebelum → estimasi sesudah</dt><dd class="font-medium">{{ formatRupiah(reviewEstimate.sourceBefore) }} → {{ formatRupiah(reviewEstimate.sourceAfter) }}</dd></div>
+                    <div><dt>Saldo tujuan: sebelum → estimasi sesudah</dt><dd class="font-medium">{{ formatRupiah(reviewEstimate.destinationBefore) }} → {{ formatRupiah(reviewEstimate.destinationAfter) }}</dd></div>
+                </dl>
+                <p v-else class="mx-6 mb-4 text-sm text-amber-800">Saldo sumber dan tujuan (sebelum/sesudah): tidak tersedia. Backend memeriksa kecukupan saldo.</p>
+                <p class="mx-6 mb-4 text-xs text-slate-600">Saldo adalah snapshot, bukan reservasi dana; dapat berubah sebelum posting. Backend tetap memvalidasi saldo saat posting. Total dana fisik tetap; saldo Allocation tidak berubah.</p>
 
                 <div class="flex flex-wrap justify-end gap-3 border-t border-slate-200 px-6 py-4">
                     <button
@@ -282,7 +293,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { LoaderCircle } from 'lucide-vue-next';
 import { USER_ROLE } from '@zhr-finance/contracts';
@@ -292,6 +303,8 @@ import { ApiError } from '../services/api.js';
 import { BookTransferValidationError, postBookTransfer } from '../services/book-transfer.js';
 import { createBookTransferRecovery } from '../services/book-transfer-recovery.js';
 import { listActiveCashOutAccounts } from '../services/cash-out-accounts.js';
+import { readPhysicalBalances, estimateBookTransferBalances } from '../services/physical-balances.js';
+import { utcToWibLocal } from '../utils/cash-in-wib.js';
 import { buildBookTransferReview } from '../utils/book-transfer-review.js';
 import { formatRupiah } from '../utils/money.js';
 
@@ -318,12 +331,18 @@ const loadingAccounts = ref(false);
 const accountError = ref(''), errorMessage = ref('');
 const preview = ref(null);
 const catalogRequiresRefresh = ref(false);
+const balanceSnapshot = ref(null), balanceLoading = ref(false), balanceError = ref('');
+const reviewing = ref(false), reviewEstimate = ref(null);
+let balanceRequest = 0;
+const sourceBalance = computed(() => balanceSnapshot.value?.items.find(row => row.accountId === form.sourceAccountId)?.balance);
+const destinationBalance = computed(() => balanceSnapshot.value?.items.find(row => row.accountId === form.destinationAccountId)?.balance);
+const balanceGuidance = computed(() => estimateBookTransferBalances(balanceSnapshot.value, { ...form, amount: /^[1-9]\d*$/.test(form.amount) ? Number(form.amount) : NaN })?.error || '');
 const pendingAttempt = computed(() => recovery.state.pending);
 const submitting = computed(() => recovery.state.submitting);
 const blocked = computed(() => recovery.state.blocked);
 const blockedMessage = computed(() => recovery.state.message);
 const canPost = computed(() => mounted.value && auth.isAuthenticated && auth.sessionEpoch === recoveryEpoch && auth.user?.id === recoveryUser && [USER_ROLE.ADMIN, USER_ROLE.FINANCE].includes(auth.user?.role));
-const formLocked = computed(() => blocked.value || !!recovery.state.confirmedId || submitting.value || preview.value !== null || pendingAttempt.value !== null);
+const formLocked = computed(() => reviewing.value || blocked.value || !!recovery.state.confirmedId || submitting.value || preview.value !== null || pendingAttempt.value !== null);
 const selectedSource = computed(() => accounts.value.find(node => node.id === form.sourceAccountId));
 const selectedDestination = computed(() => accounts.value.find(node => node.id === form.destinationAccountId));
 const accountOptions = computed(() => [
@@ -357,15 +376,57 @@ async function loadAccounts() {
     } finally { loadingAccounts.value = false; }
 }
 
-function reviewPosting() {
+async function refreshBalances() {
+    const request = ++balanceRequest;
+    const sourceId = form.sourceAccountId, destinationId = form.destinationAccountId;
+    balanceSnapshot.value = null;
+    balanceError.value = '';
+    balanceLoading.value = false;
+    if (!canPost.value || pendingAttempt.value || blocked.value || !sourceId || !destinationId || sourceId === destinationId) return false;
+    balanceLoading.value = true;
+    const current = () => request === balanceRequest && canPost.value && sourceId === form.sourceAccountId && destinationId === form.destinationAccountId;
+    try {
+        const snapshot = await readPhysicalBalances(sourceId, destinationId);
+        if (!current()) return false;
+        balanceSnapshot.value = snapshot;
+        return true;
+    } catch (error) {
+        if (canPost.value && error instanceof ApiError && error.status === 401) { await invalidateSession(); return false; }
+        if (!current()) return false;
+        if (error instanceof ApiError && error.status === 409) {
+            catalogRequiresRefresh.value = true;
+            balanceError.value = 'Rekening tidak lagi ACTIVE. Refresh Accounts sebelum melanjutkan.';
+        } else balanceError.value = 'Saldo tidak tersedia. Kecukupan saldo tetap diperiksa backend saat posting.';
+        return false;
+    } finally { if (request === balanceRequest) balanceLoading.value = false; }
+}
+
+watch([() => form.sourceAccountId, () => form.destinationAccountId], () => {
+    if (formLocked.value) return;
+    void refreshBalances();
+}, { flush: 'sync' });
+
+async function reviewPosting() {
     if (!canPost.value || formLocked.value || loadingAccounts.value || accountError.value || catalogRequiresRefresh.value) return;
     errorMessage.value = '';
     for (const key of Object.keys(fieldErrors)) fieldErrors[key] = '';
-    try { preview.value = buildBookTransferReview(form, accounts.value); }
+    let draft;
+    try { draft = buildBookTransferReview(form, accounts.value); }
     catch (error) {
         if (error instanceof BookTransferValidationError && Object.hasOwn(fieldErrors, error.field)) fieldErrors[error.field] = error.message;
         else errorMessage.value = 'Gagal memvalidasi Book Transfer.';
+        return;
     }
+    const originalForm = JSON.stringify(form);
+    reviewing.value = true;
+    try {
+        await refreshBalances();
+        if (!canPost.value || JSON.stringify(form) !== originalForm || catalogRequiresRefresh.value || pendingAttempt.value || blocked.value) return;
+        const estimate = estimateBookTransferBalances(balanceSnapshot.value, draft);
+        if (estimate?.error) { fieldErrors.amount = estimate.error; return; }
+        reviewEstimate.value = estimate;
+        preview.value = draft;
+    } finally { reviewing.value = false; }
 }
 
 async function sendAttempt() {

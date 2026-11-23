@@ -1,3 +1,4 @@
+import { estimateBookTransferBalances } from '../src/services/physical-balances.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,6 +11,7 @@ import { createBookTransferRecovery } from '../src/services/book-transfer-recove
 
 import { buildBookTransferReview } from '../src/utils/book-transfer-review.js';
 
+import { utcToWibLocal } from '../src/utils/cash-in-wib.js';
 import { formatRupiah } from '../src/utils/money.js';
 
 // Compile the actual SFC script and template. A small Vue host renderer replaces
@@ -71,7 +73,7 @@ function find(node, predicate) {
 async function flush() { await Promise.resolve(); await Promise.resolve(); await Vue.nextTick(); }
 
 async function harness(options = {}) {
-    const storageData = new Map(), calls = { posts: [], accounts: 0, allocations: 0, uuid: 0, invalidations: 0, navigation: [] };
+    const storageData = new Map(), calls = { posts: [], balances: [], accounts: 0, allocations: 0, uuid: 0, invalidations: 0, navigation: [] };
     if (options.pending) storageData.set(KEY, JSON.stringify({ userId: USER, payload: options.pending }));
     if (options.guard) storageData.set(`${KEY}:guard`, options.guard);
     const initial = new Map(storageData);
@@ -99,11 +101,18 @@ async function harness(options = {}) {
             if (options.postError) throw options.postError;
             return { id: '507f1f77bcf86cd799439030' };
         } },
+        '../services/physical-balances.js': { estimateBookTransferBalances, readPhysicalBalances: async (source, destination) => {
+            calls.balances.push([source, destination]);
+            if (options.balanceHook) return options.balanceHook(source, destination);
+            if (options.balanceError) throw options.balanceError;
+            return { items: [{ accountId: source, balance: options.sourceBalance ?? 200000 }, { accountId: destination, balance: options.destinationBalance ?? 23000 }], snapshotAt: '2026-11-20T01:00:00.000Z' };
+        } },
         '../services/book-transfer-recovery.js': { createBookTransferRecovery },
         '../services/cash-out-accounts.js': { listActiveCashOutAccounts: async () => {
             calls.accounts++; if (options.catalogError) throw options.catalogError;
             return [originalPayload().sourceAccountId, originalPayload().destinationAccountId].map((id,index)=>({id,name:index?'Destination':'Source',code:index?'DST':'SRC',type:'BANK',status:'ACTIVE',version:999}));
         } },
+        '../utils/cash-in-wib.js': { utcToWibLocal },
         '../utils/book-transfer-review.js': { buildBookTransferReview }, '../utils/money.js': { formatRupiah }
     };
     const component = instantiate(imports, { sessionStorage: {
@@ -121,7 +130,7 @@ async function harness(options = {}) {
         async click(label) { const button = this.button(label); assert.ok(button, `Missing ${label} button`); await button.props.onClick(); await flush(); },
         fill() { Object.assign(state.form, { sourceAccountId: originalPayload().sourceAccountId, destinationAccountId: originalPayload().destinationAccountId,
             amount: '100000' }); },
-        async review() { const form = find(root, node => node.type === 'form'); assert.ok(form); form.props.onSubmit({ preventDefault() {} }); await flush(); },
+        async review() { const form = find(root, node => node.type === 'form'); assert.ok(form); await form.props.onSubmit({ preventDefault() {} }); await flush(); },
         close() { renderer.render(null, root); }
     };
 }
@@ -153,7 +162,7 @@ test('D VIEWER cannot review, confirm or retry through actual Vue handlers', asy
     await withView({ role: 'VIEWER', pending: originalPayload() }, async view => {
         assert.equal(view.state.canPost, false); assert.equal(find(view.root, node => node.type === 'form'), null);
         assert.match(view.text(), /ADMIN dan FINANCE/);
-        view.fill(); view.state.reviewPosting();
+        view.fill(); await view.state.reviewPosting();
         // Even with a forged preview, the handler's authorization check prevents dispatch.
         view.state.preview = { ...originalPayload() }; await view.state.confirmPosting(); await view.state.retryPending();
         assert.equal(view.calls.posts.length, 0); assert.equal(view.calls.uuid, 0); assert.equal(view.calls.accounts + view.calls.allocations, 0);
@@ -213,8 +222,8 @@ test('J explicit retry sends the exact restored payload/key without catalogs or 
     });
 });
 
-test('Review identifies both paths and explicitly marks balances unavailable without inferred values', async () => {
-    await withView({}, async view => {
+test('Read failure still allows explicit review with unavailable balances and no fabricated estimates', async () => {
+    await withView({balanceError:new TypeError('network')}, async view => {
         view.fill(); await view.review();
         assert.match(view.text(), /Source/); assert.match(view.text(), /DST — Destination/);
         assert.match(view.text(), /sebelum\/sesudah.*tidak tersedia/);
@@ -272,7 +281,7 @@ test('Vue form exposes only the three inputs and never presents metadata version
  await withView({},async view=>{
   const fields=[];const walk=node=>{if(['input','textarea'].includes(node.type))fields.push(node);node.children.forEach(walk);};walk(view.root);
   assert.deepEqual(fields.map(x=>x.props.id),['book-transfer-amount']);
-  assert.match(view.text(),/Waktu transaksi ditetapkan server/);assert.match(view.text(),/tidak tersedia/);assert.ok(!view.text().includes('999'));
+  assert.match(view.text(),/Waktu transaksi ditetapkan server/);assert.match(view.text(),/Tidak tersedia/);assert.ok(!view.text().includes('999'));
   assert.equal(view.state.form.sourceAccountId,'');assert.equal(view.state.form.destinationAccountId,'');
   view.fill();await view.review();assert.equal(view.calls.posts.length,0);assert.equal(view.calls.uuid,0);
  });
@@ -290,5 +299,91 @@ for(const [status,code,pattern,pending]of [[409,'INSUFFICIENT_BALANCE',/tidak me
   view.fill();await view.review();await view.click('Confirm & Post Book Transfer');
   assert.match(view.text(),pattern);assert.equal(!!view.state.pendingAttempt,pending);assert.equal(view.calls.posts.length,1);
   if(pending){assert.equal(find(view.root,node=>node.type==='form'),null);assert.deepEqual(JSON.parse(view.storageData.get(KEY)).payload,view.calls.posts[0]);}
+ });
+});
+
+test('Authoritative pair is refreshed before review and estimates remain outside exact posting payload',async()=>{
+    await withView({},async view=>{
+        view.fill(); await flush(); const reads=view.calls.balances.length;
+        await view.review(); assert.equal(view.calls.balances.length,reads+1);
+        assert.deepEqual(view.state.reviewEstimate,{sourceBefore:200000,sourceAfter:100000,destinationBefore:23000,destinationAfter:123000});
+        assert.match(view.text(),/Snapshot|snapshot/);assert.match(view.text(),/bukan reservasi/);
+        await view.click('Confirm & Post Book Transfer');
+        assert.deepEqual(Object.keys(view.calls.posts[0]).sort(),['sourceAccountId','destinationAccountId','amount','idempotencyKey'].sort());
+    });
+});
+test('Insufficient snapshot source balance prevents new review and displays guidance',async()=>{
+    await withView({sourceBalance:5000},async view=>{
+        view.fill();await view.review();assert.equal(view.state.preview,null);
+        assert.match(view.text(),/tidak mencukupi/);assert.equal(view.calls.posts.length,0);assert.equal(view.calls.uuid,0);
+    });
+});
+test('Ineligible balance target requires catalog refresh, not submission',async()=>{
+    await withView({balanceError:new ApiError(409,'ACCOUNT_NOT_ELIGIBLE','Changed')},async view=>{
+        view.fill();await flush();await view.review();assert.equal(view.state.preview,null);assert.equal(view.state.catalogRequiresRefresh,true);assert.equal(view.calls.posts.length,0);
+    });
+});
+test('Restored retry does not read balances or require a balance API',async()=>{
+    const pending=originalPayload();await withView({pending,postError:new TypeError('network'),balanceError:new Error('Unavailable')},async view=>{
+        assert.equal(view.calls.balances.length,0);await view.click('Retry Same Attempt');
+        assert.equal(view.calls.balances.length,0);assert.deepEqual(view.calls.posts,[pending]);
+    });
+});
+test('Late balance response from a different pair cannot publish stale data',async()=>{
+    let complete;await withView({balanceHook:(source,destination)=>new Promise(resolve=>{complete=()=>resolve({items:[{accountId:source,balance:999},{accountId:destination,balance:11}],snapshotAt:'2026-11-20T01:00:00.000Z'});})},async view=>{
+        view.fill();assert.equal(view.calls.balances.length,1);const old=complete;
+        view.state.form.destinationAccountId='';old();await flush();assert.equal(view.state.balanceSnapshot,null);assert.equal(view.state.destinationBalance,undefined);
+    });
+});
+test('Review balance request 401 invalidates session and prevents UUID/HTTP posting',async()=>{
+    await withView({balanceError:new ApiError(401,'UNAUTHORIZED','Expired')},async view=>{
+        view.fill();await flush();await view.state.reviewPosting();assert.equal(view.auth.isAuthenticated,false);assert.equal(view.calls.invalidations,1);assert.equal(view.calls.posts.length,0);assert.equal(view.calls.uuid,0);
+    });
+});
+test('Read-only 401 from an old session cannot log out a newer same-user login',async()=>{
+    let reject;await withView({balanceHook:()=>new Promise((_resolve,fail)=>{reject=fail;})},async view=>{
+        view.fill();view.auth.sessionEpoch++;reject(new ApiError(401,'UNAUTHORIZED','Old session'));await flush();
+        assert.equal(view.calls.invalidations,0);assert.equal(view.state.balanceSnapshot,null);assert.equal(view.calls.posts.length,0);
+    });
+});
+test('Review is frozen while balances refresh and a second review does not dispatch',async()=>{
+    const complete=[];await withView({balanceHook:(source,destination)=>new Promise(resolve=>{complete.push(()=>resolve({items:[{accountId:source,balance:200000},{accountId:destination,balance:23000}],snapshotAt:'2026-11-20T01:00:00.000Z'}));})},async view=>{
+        view.fill();const reviewing=view.state.reviewPosting();assert.equal(view.state.formLocked,true);const count=view.calls.balances.length;
+        await view.state.reviewPosting();assert.equal(view.calls.balances.length,count);assert.equal(view.calls.uuid,0);assert.equal(view.calls.posts.length,0);
+        complete.forEach(fn=>fn());await reviewing;assert.ok(view.state.preview);
+    });
+});
+
+test('Unavailable balance read preserves explicit confirmed posting behavior',async()=>{
+ await withView({balanceError:new TypeError('network')},async view=>{
+  view.fill();await view.review();assert.ok(view.state.preview);assert.equal(view.state.reviewEstimate,null);
+  assert.match(view.text(),/tidak tersedia/);await view.click('Confirm & Post Book Transfer');
+  assert.equal(view.calls.posts.length,1);assert.deepEqual(Object.keys(view.calls.posts[0]).sort(),['sourceAccountId','destinationAccountId','amount','idempotencyKey'].sort());
+ });
+});
+test('Authoritative zero is displayed as zero rather than an unavailable read',async()=>{
+ await withView({sourceBalance:0,destinationBalance:0},async view=>{
+  view.fill();await flush();assert.equal(view.state.sourceBalance,0);assert.equal(view.state.destinationBalance,0);
+  assert.ok(view.text().includes(formatRupiah(0)));await view.review();assert.equal(view.state.preview,null);assert.match(view.state.fieldErrors.amount,/tidak mencukupi/);
+ });
+});
+test('Late balance result after unmount cannot publish a snapshot',async()=>{
+ let resolve;await withView({balanceHook:()=>new Promise(done=>{resolve=done;})},async view=>{
+  view.fill();view.close();resolve({items:[{accountId:originalPayload().sourceAccountId,balance:115000},{accountId:originalPayload().destinationAccountId,balance:55000}],snapshotAt:'2026-11-21T08:00:00.000Z'});await flush();
+  assert.equal(view.state.balanceSnapshot,null);assert.equal(view.calls.posts.length,0);
+ });
+});
+test('Current-session 401 still invalidates authentication when the selected pair changes',async()=>{
+ let reject;await withView({balanceHook:()=>new Promise((_done,fail)=>{reject=fail;})},async view=>{
+  view.fill();view.state.form.destinationAccountId='';reject(new ApiError(401,'UNAUTHORIZED','Expired'));await flush();
+  assert.equal(view.calls.invalidations,1);assert.equal(view.auth.isAuthenticated,false);assert.equal(view.calls.posts.length,0);
+ });
+});
+test('Destination account label is shown once in the form and retained in confirmation',async()=>{
+ await withView({},async view=>{
+  view.fill();await flush();assert.equal((view.text().match(/DST — Destination/g)||[]).length,1);
+  assert.equal(view.state.form.destinationAccountId,originalPayload().destinationAccountId);
+  await view.review();assert.equal((view.text().match(/DST — Destination/g)||[]).length,2);
+  assert.equal(view.state.preview.destinationAccountId,originalPayload().destinationAccountId);assert.equal(view.calls.posts.length,0);
  });
 });
