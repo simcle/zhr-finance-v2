@@ -1,0 +1,43 @@
+import test from 'node:test';import assert from 'node:assert/strict';import { ObjectId } from 'mongodb';
+import { buildDashboard, parseDashboardQuery, DashboardReadRepository } from '../src/modules/dashboard/dashboard-read-repository.js';
+import { dashboardFixture } from '../test-support/dashboard-fixture.js';
+test('Complete physical/LEAF totals include inactive funds, with GROUP rollup counted once',()=>{
+ const f=dashboardFixture(),before=JSON.stringify(f),r=buildDashboard(f);
+ assert.equal(r.physicalTotal,100);assert.equal(r.allocationTotal,100);assert.equal(r.physicalAccounts[1].status,'INACTIVE');assert.equal(r.allocationLeaves[0].status,'INACTIVE');assert.equal(r.allocationGroups[0].balance,100);assert.equal(JSON.stringify(f),before);
+ assert.equal(r.netExternalMovement,70);assert.deepEqual(r.activity.map(x=>[x.type,x.count,x.amount]),[['CASH_IN',1,100],['CASH_OUT',1,30],['BOOK_TRANSFER',1,50],['ALLOCATION_REALLOCATION',1,20]]);
+ assert.ok(!JSON.stringify(r).includes('PRIVATE'));assert.ok(!JSON.stringify(r).includes('version'));
+});
+test('Missing guards are zero without initializing or mutating records',()=>{const f=dashboardFixture();f.physicalGuards=[];f.allocationGuards=[];const r=buildDashboard(f);assert.equal(r.physicalTotal,0);assert.equal(r.allocationTotal,0);assert.equal(r.allocationGroups[0].balance,0);assert.deepEqual(f.physicalGuards,[]);});
+for(const mode of ['orphan physical','duplicate physical','negative physical','unsafe physical','bad version','unknown status','duplicate account','orphan allocation','duplicate allocation','GROUP guard','bad allocation sequence','bad type','bad transaction date','fraction transaction','duplicate transaction'])test(`Fail closed on ${mode}`,()=>{
+ const f=dashboardFixture();switch(mode){case'orphan physical':f.physicalGuards[0].accountId=new ObjectId();break;case'duplicate physical':f.physicalGuards.push(f.physicalGuards[0]);break;case'negative physical':f.physicalGuards[0].balance=-1;break;case'unsafe physical':f.physicalGuards[0].balance=Number.MAX_SAFE_INTEGER+1;break;case'bad version':f.physicalGuards[0].version=-1;break;case'unknown status':f.accounts[0].status='CLOSED';break;case'duplicate account':f.accounts.push(f.accounts[0]);break;case'orphan allocation':f.allocationGuards[0].allocationId=new ObjectId();break;case'duplicate allocation':f.allocationGuards.push(f.allocationGuards[0]);break;case'GROUP guard':f.allocationGuards[0].allocationId=f.hierarchy[0]._id;break;case'bad allocation sequence':f.allocationGuards[0].sequence=0;break;case'bad type':f.transactions[0].type='UNKNOWN';break;case'bad transaction date':f.transactions[0].postedAt=new Date('bad');break;case'fraction transaction':f.transactions[0].amount=0.5;break;case'duplicate transaction':f.transactions.push(f.transactions[0]);break;}
+ assert.throws(()=>buildDashboard(f));
+});
+for(const kind of ['physical','allocation','activity'])test(`Overflow in ${kind} never produces rounded financial totals`,()=>{
+ const f=dashboardFixture();if(kind==='physical'){f.physicalGuards[0].balance=Number.MAX_SAFE_INTEGER;}
+ if(kind==='allocation'){const leaf={...f.hierarchy[0].children[0],_id:new ObjectId()};f.hierarchy[0].children.push(leaf);f.allocationGuards.push({allocationId:leaf._id,balance:Number.MAX_SAFE_INTEGER,sequence:1});}
+ if(kind==='activity'){f.transactions.push({...f.transactions[0],_id:new ObjectId(),amount:Number.MAX_SAFE_INTEGER});}
+ assert.throws(()=>buildDashboard(f));
+});
+test('All rows aggregated beyond normal pagination; recent 10 uses postedAt and ID descending independently of month',()=>{
+ const f=dashboardFixture();f.transactions=[];for(let i=0;i<250;i++)f.transactions.push({_id:new ObjectId(i.toString(16).padStart(24,'0')),transactionNo:`T${i}`,type:'CASH_IN',status:'POSTED',amount:1,postedAt:new Date('2026-11-01T00:00:00Z')});
+ f.transactions.push({_id:new ObjectId('ffffffffffffffffffffffff'),transactionNo:'Outside month',type:'CASH_OUT',status:'POSTED',amount:50,postedAt:new Date('2026-12-01T00:00:00Z')});
+ const r=buildDashboard(f);assert.equal(r.activity[0].count,250);assert.equal(r.activity[0].amount,250);assert.equal(r.activity[1].amount,0);assert.equal(r.recentTransactions.length,10);assert.equal(r.recentTransactions[0].transactionNo,'Outside month');assert.equal(r.recentTransactions[1].transactionNo,'T249');
+});
+test('WIB month has inclusive start and exclusive end, including leap February/year rollover',()=>{
+ for(const [month,start,end]of [['2026-11','2026-10-31T17:00:00.000Z','2026-11-30T17:00:00.000Z'],['2024-02','2024-01-31T17:00:00.000Z','2024-02-29T17:00:00.000Z'],['2026-12','2026-11-30T17:00:00.000Z','2026-12-31T17:00:00.000Z']]){const p=parseDashboardQuery({month});assert.equal(p.periodStart.toISOString(),start);assert.equal(p.periodEndExclusive.toISOString(),end);}
+ const f=dashboardFixture();f.transactions=[-1,0,1].map((offset,i)=>({...f.transactions[0],_id:new ObjectId(),amount:1,postedAt:new Date(f.period.periodStart.getTime()+offset)}));f.transactions.push({...f.transactions[0],_id:new ObjectId(),postedAt:f.period.periodEndExclusive});assert.equal(buildDashboard(f).activity[0].count,2);
+ assert.equal(parseDashboardQuery({},new Date('2026-12-31T17:00:00Z')).month,'2027-01');
+});
+for(const query of [{month:'2026-13'},{month:'2026-1'},{month:['2026-11']},{month:'0000-01'},{month:'9999-12'},{month:'2026-11',limit:'1'}])test(`Invalid month/query ${JSON.stringify(query)}`,()=>assert.throws(()=>parseDashboardQuery(query)));
+function fixture(){const f=dashboardFixture(),calls=[],session={withTransaction:async(cb,opts)=>{calls.push(['snapshot',opts]);return cb();},endSession:async()=>calls.push('end')};const cursor=(name,rows)=>(query,opts)=>{assert.equal(opts.session,session);calls.push([name,query]);return{toArray:async()=>rows};};
+ const repo=new DashboardReadRepository({client:{startSession:()=>session},databaseName:'mock',physical:{accounts:{find:cursor('accounts',f.accounts)},balances:{find:cursor('physical',f.physicalGuards)}},allocations:{listHierarchy:async opts=>{assert.equal(opts.session,session);calls.push('hierarchy');return f.hierarchy;}},allocationBalances:{balances:{find:cursor('allocations',f.allocationGuards)}},transactions:{transactions:{find:cursor('transactions',f.transactions)}},now:()=>new Date(f.snapshotAt)});return{repo,calls,f};}
+test('Every financial read uses one primary snapshot; no limit, writes, provisioning or first-page aggregation',async()=>{const f=fixture();const r=await f.repo.overview({month:'2026-11'});assert.equal(r.physicalTotal,100);assert.deepEqual(f.calls,[['snapshot',{readPreference:'primary',readConcern:{level:'snapshot'}}],['accounts',{}],['physical',{}],'hierarchy',['allocations',{}],['transactions',{status:'POSTED'}],'end']);});
+test('Session closes on read failure',async()=>{const f=fixture();f.repo.allocations.listHierarchy=async()=>{throw Error('failed');};await assert.rejects(f.repo.overview(),/failed/);assert.equal(f.calls.at(-1),'end');});
+test('Invalid query never starts a session',async()=>{const f=fixture();await assert.rejects(f.repo.overview({bad:'x'}));assert.deepEqual(f.calls,[]);});
+test('Nested GROUP and ARCHIVED LEAF rollups preserve funds without double counting',()=>{
+ const f=dashboardFixture(),root=f.hierarchy[0];const group={_id:new ObjectId(),parentId:root._id,name:'Nested',nodeKind:'GROUP',status:'ARCHIVED',children:[]};
+ const leaf={_id:new ObjectId(),parentId:group._id,name:'Archived leaf',nodeKind:'LEAF',status:'ARCHIVED',children:[]};group.children=[leaf];root.children.push(group);f.allocationGuards.push({allocationId:leaf._id,balance:9,sequence:1});
+ const r=buildDashboard(f);assert.equal(r.allocationTotal,109);assert.deepEqual(r.allocationGroups.map(x=>x.balance),[109,9]);assert.equal(r.allocationLeaves[1].status,'ARCHIVED');assert.equal(r.allocationLeaves[1].path.length,3);
+});
+test('Empty complete dataset yields explicit zero, not missing financial data',()=>{const f=dashboardFixture();f.accounts=[];f.physicalGuards=[];f.hierarchy=[];f.allocationGuards=[];f.transactions=[];const r=buildDashboard(f);assert.equal(r.physicalTotal,0);assert.equal(r.allocationTotal,0);assert.deepEqual(r.recentTransactions,[]);assert.ok(r.activity.every(x=>x.count===0&&x.amount===0));});
+test('Maximum safe individual balances are supported when total does not overflow',()=>{const f=dashboardFixture();f.physicalGuards[0].balance=Number.MAX_SAFE_INTEGER;f.physicalGuards[1].balance=0;f.allocationGuards[0].balance=Number.MAX_SAFE_INTEGER;const r=buildDashboard(f);assert.equal(r.physicalTotal,Number.MAX_SAFE_INTEGER);assert.equal(r.allocationTotal,Number.MAX_SAFE_INTEGER);});

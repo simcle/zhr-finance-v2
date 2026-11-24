@@ -34,6 +34,7 @@ import {
     registerFinancialReadRoutes
 } from './modules/transactions/financial-transaction-read-routes.js';
 
+import { registerDashboardReadRoutes } from './modules/dashboard/dashboard-read-routes.js';
 import { registerPhysicalBalanceReadRoutes } from './modules/accounts/physical-balance-read-routes.js';
 import { registerAllocationBalanceReadRoutes } from './modules/allocations/allocation-balance-read-routes.js';
 import { registerCashOutTargetReadRoutes } from './modules/allocations/cash-out-target-read-routes.js';
@@ -55,6 +56,7 @@ export function createApp({
     cashOutTargets,
     allocationBalances,
     physicalBalances,
+    dashboard,
     allocationSettings,
     allocationPolicyAdministration,
     allocationPolicyMutations
@@ -76,6 +78,8 @@ export function createApp({
             'Financial read routes require authentication'
         );
     }
+
+    if (dashboard && !auth) throw new Error('Dashboard reads require authentication');
 
     if (physicalBalances && !auth) throw new Error('Physical balance reads require authentication');
 
@@ -196,6 +200,8 @@ export function createApp({
                     authConfig.allowedOrigin
             });
         }
+
+        if (dashboard) app.register(registerDashboardReadRoutes, { prefix: '/api/v1/dashboard', dashboard, guards });
 
         if (physicalBalances) {
             app.register(registerPhysicalBalanceReadRoutes, { prefix: '/api/v1/accounts', balances: physicalBalances, guards });
