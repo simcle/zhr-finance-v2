@@ -5,25 +5,47 @@
         BlinkMacSystemFont, "Segoe UI", sans-serif;
 
     color: #111827;
-    background: #f8fafc;
+    background: var(--color-canvas);
 
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
 
+    --color-canvas: #f8fafc;
+    --color-surface: #ffffff;
+    --color-surface-muted: #f1f5f9;
+    --color-text-primary: #0f172a;
+    --color-text-secondary: #475569;
+    --color-text-muted: #64748b;
+    --color-border: #e2e8f0;
+    --color-control-border: #cbd5e1;
+    --color-primary: #2563eb;
+    --color-primary-hover: #1d4ed8;
+    --color-success: #047857;
+    --color-warning: #92400e;
+    --color-danger: #b91c1c;
+    --focus-ring: 0 0 0 3px #2563eb33;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --control-height: 40px;
+
     --sidebar-width: 255px;
     --navbar-height: 59px;
 
-    --page-title-size: 22px;
+    --page-title-size: 24px;
     --page-description-size: 14px;
     --section-title-size: 15px;
     --body-size: 14px;
     --secondary-size: 13px;
     --label-size: 12px;
-    --kpi-size: 26px;
+    --kpi-size: 28px;
 
-    --card-radius: 8px;
-    --control-radius: 4px;
+    --card-radius: 12px;
+    --control-radius: 8px;
 }
 
 * {
@@ -58,7 +80,7 @@ button:disabled {
 
 .page-description {
     font-size: var(--page-description-size);
-    color: #64748b;
+    color: var(--color-text-muted);
 }
 
 .section-title {
@@ -67,8 +89,8 @@ button:disabled {
 }
 
 .card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
     border-radius: var(--card-radius);
 }
 
