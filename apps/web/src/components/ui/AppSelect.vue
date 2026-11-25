@@ -6,17 +6,20 @@
         v-slot="{ open }"
         @update:model-value="emit('update:modelValue', $event)"
     >
-        <div class="relative min-w-0">
+        <div class="app-select relative min-w-0">
             <ListboxLabel
-                class="mb-2 block text-xs font-medium text-slate-600"
+                class="app-select-label mb-2 block text-xs font-medium text-slate-600"
             >
                 {{ label }}
             </ListboxLabel>
 
             <ListboxButton
-                class="flex h-10 w-full items-center justify-between gap-3 rounded-sm border border-slate-300 bg-white px-3 text-left text-sm text-slate-700 outline-none transition-colors hover:border-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
+                class="app-select-trigger flex h-10 w-full items-center justify-between gap-3 rounded-sm border border-slate-300 bg-white px-3 text-left text-sm text-slate-700 outline-none transition-colors hover:border-slate-400 focus-visible:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
             >
-                <span class="min-w-0 truncate">
+                <span
+                    class="app-select-value min-w-0 truncate"
+                    :class="{ 'app-select-placeholder': !selectedOption && !disabled }"
+                >
                     {{ selectedLabel }}
                 </span>
 
@@ -36,7 +39,7 @@
                 leave-to-class="opacity-0 -translate-y-1"
             >
                 <ListboxOptions
-                    class="absolute inset-x-0 top-full z-50 mt-1 max-h-60 overflow-auto rounded-sm border border-slate-200 bg-white p-1 shadow-lg outline-none"
+                    class="app-select-menu absolute inset-x-0 top-full z-50 mt-1 max-h-60 overflow-auto rounded-sm border border-slate-200 bg-white p-1 shadow-lg outline-none"
                 >
                     <ListboxOption
                         v-for="option in options"
@@ -114,11 +117,20 @@ const emit = defineEmits([
     'update:modelValue'
 ]);
 
-const selectedLabel = computed(() => {
-    const selected = props.options.find(
-        (option) => option.value === props.modelValue
-    );
+const selectedOption = computed(() => props.options.find(
+    (option) => option.value === props.modelValue
+));
 
-    return selected?.label ?? 'Select option';
-});
+const selectedLabel = computed(() => selectedOption.value?.label ?? 'Select option');
 </script>
+
+<style scoped>
+/* Opt-in presentation tokens preserve existing transaction form dimensions/styles. */
+.app-select :deep(.app-select-trigger), .app-select :deep(.app-select-menu) { border-radius: var(--app-select-radius, var(--radius-sm)); }
+.app-select :deep(.app-select-label) { margin-bottom: var(--app-select-label-gap, 8px); }
+.app-select :deep(.app-select-menu) { box-shadow: var(--app-select-menu-shadow, var(--shadow-lg)); }
+.app-select li { border-radius: var(--app-select-radius, var(--radius-sm)); padding-block: var(--app-select-option-padding, 10px); }
+/* A missing option is a presentation placeholder, not a selected value.
+   Disabled values inherit the existing disabled button color instead. */
+.app-select-placeholder { color: var(--color-text-muted); font-size: var(--secondary-size); font-weight: 400; }
+</style>

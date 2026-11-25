@@ -1,6 +1,6 @@
 
 <template>
-    <section class="space-y-5">
+    <section class="accounts-pilot space-y-5">
         <!-- Page heading -->
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -32,15 +32,9 @@
         </div>
 
         <!-- Filters -->
-        <div class="rounded-sm border border-slate-200 bg-white p-4">
-            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-[240px_240px_1fr]">
+        <div class="accounts-toolbar rounded-sm border border-slate-200 bg-white p-4">
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,240px)_minmax(0,240px)_1fr]">
                 <div>
-                    <label
-                        for="account-type-filter"
-                        class="mb-2 block text-xs font-medium text-slate-600"
-                    >
-                        Account Type
-                    </label>
                         <AppSelect
                             :model-value="typeFilter"
                             label="Account Type"
@@ -50,12 +44,6 @@
                 </div>
 
                 <div>
-                    <label
-                        for="account-status-filter"
-                        class="mb-2 block text-xs font-medium text-slate-600"
-                    >
-                        Status
-                    </label>
                     <AppSelect
                         :model-value="statusFilter"
                         label="Status"
@@ -123,8 +111,8 @@
         </div>
 
         <!-- Accounts table -->
-        <div class="overflow-hidden rounded-sm border border-slate-200 bg-white">
-            <div class="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div class="accounts-directory overflow-hidden rounded-sm border border-slate-200 bg-white">
+            <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3">
                 <div>
                     <h2 class="text-sm font-semibold text-slate-800">
                         Account Directory
@@ -136,8 +124,8 @@
                 </div>
             </div>
 
-            <div class="overflow-x-auto" :aria-busy="loading">
-                <table class="w-full min-w-[760px] border-collapse text-left">
+            <div class="overflow-x-auto" :aria-busy="loading" role="region" aria-label="Account Directory" tabindex="0">
+                <table class="w-full min-w-[680px] border-collapse text-left">
                     <thead class="bg-slate-50">
                         <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                             <th class="px-5 py-3">Account Code</th>
@@ -158,7 +146,7 @@
                         <tr v-if="loading">
                             <td
                                 :colspan="auth.canManageAccounts ? 6 : 5"
-                                class="px-5 py-16 text-center"
+                                class="px-5 py-10 text-center"
                             >
                                 <div class="flex items-center justify-center gap-2 text-sm text-slate-500">
                                     <LoaderCircle
@@ -173,7 +161,7 @@
                         <tr v-else-if="errorMessage">
                             <td
                                 :colspan="auth.canManageAccounts ? 6 : 5"
-                                class="px-5 py-12 text-center text-sm text-slate-500"
+                                class="px-5 py-10 text-center text-sm text-slate-500"
                             >
                                 Data tidak dapat ditampilkan.
                             </td>
@@ -182,7 +170,7 @@
                         <tr v-else-if="items.length === 0">
                             <td
                                 :colspan="auth.canManageAccounts ? 6 : 5"
-                                class="px-5 py-16 text-center"
+                                class="px-5 py-10 text-center"
                             >
                                 <div class="flex flex-col items-center gap-3">
                                     <SearchX
@@ -209,13 +197,13 @@
                                 :key="account.id"
                                 class="hover:bg-slate-50"
                             >
-                                <td class="px-5 py-4">
+                                <td class="px-5 py-3">
                                     <span class="font-mono text-xs font-semibold text-slate-800">
                                         {{ account.code }}
                                     </span>
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-5 py-3">
                                     <div class="text-sm font-medium text-slate-800">
                                         {{ account.name }}
                                     </div>
@@ -229,15 +217,15 @@
                                     </div>
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-5 py-3">
                                     <span class="text-xs font-medium text-slate-600">
                                         {{ account.type }}
                                     </span>
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-5 py-3">
                                     <span
-                                        class="inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
+                                        class="account-status inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
                                         :class="
                                             account.status === 'ACTIVE'
                                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -248,12 +236,12 @@
                                     </span>
                                 </td>
 
-                                <td class="px-5 py-4 text-xs text-slate-500">
+                                <td class="px-5 py-3 text-xs text-slate-500">
                                     {{ formatDate(account.updatedAt) }}
                                 </td>
                                 <td
                                     v-if="auth.canManageAccounts"
-                                    class="px-5 py-4 text-right"
+                                    class="px-5 py-3 text-right"
                                 >
                                     <button
                                         type="button"
@@ -271,7 +259,7 @@
             </div>
 
             <!-- Pagination -->
-            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3">
                 <div class="text-xs text-slate-500">
                     Page {{ page + 1 }}
                     · {{ ACCOUNT_PAGE_SIZE }} akun per halaman
@@ -561,3 +549,23 @@ watch(
     }
 );
 </script>
+
+<style scoped>
+.accounts-pilot { --app-select-radius: 5px; --app-select-option-padding: 8px; --app-select-label-gap: 6px; --app-select-menu-shadow: 0 4px 12px #0f172a0d; min-width: 0; color: var(--color-text-primary); }
+.accounts-pilot h1 { font-size: var(--page-title-size); }
+.accounts-pilot > div { border-radius: 8px; }
+.accounts-toolbar { padding: var(--space-4); }
+.accounts-pilot button { border-radius: 5px; min-height: 36px; }
+.accounts-pilot button.h-10 { height: var(--control-height); }
+.accounts-pilot :is(button, [tabindex]):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.accounts-pilot button:disabled { opacity: .5; }
+.accounts-pilot .account-status { border-radius: 4px; font-size: var(--label-size); padding-block: 2px; }
+.accounts-directory th { font-size: var(--label-size); text-transform: none; letter-spacing: normal; font-weight: 500; }
+.accounts-directory td { vertical-align: middle; }
+.accounts-directory td:nth-child(2) > div:first-child { max-width: 300px; overflow-wrap: anywhere; }
+.accounts-directory td:first-child { overflow-wrap: anywhere; }
+.accounts-pilot :deep(.app-select) { min-width: 0; }
+.accounts-pilot :deep(.app-select-trigger:focus:not(:disabled)) { border: 2px solid var(--color-primary); outline: none; box-shadow: none; padding-inline: calc(var(--space-3) - 1px); }
+@media (min-width: 640px) { .accounts-toolbar { padding: var(--space-5); } }
+@media (prefers-reduced-motion: reduce) { .accounts-pilot .animate-spin { animation: none; } }
+</style>

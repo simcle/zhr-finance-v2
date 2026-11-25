@@ -10,17 +10,18 @@
             aria-hidden="true"
         ></div>
 
-        <div class="fixed inset-0 overflow-y-auto">
+        <div class="account-dialog-shell fixed inset-0 overflow-y-auto">
             <div class="flex min-h-full items-center justify-center p-4 sm:p-6">
                 <DialogPanel
-                    class="w-full max-w-[520px] rounded-sm border border-slate-200 bg-white shadow-xl"
+                    class="account-dialog-panel w-full max-w-[520px] rounded-sm border border-slate-200 bg-white shadow-xl"
                 >
                     <form
+                        class="account-form"
                         novalidate
                         @submit.prevent="handleSubmit"
                     >
                         <!-- Header -->
-                        <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
+                        <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
                             <div>
                                 <DialogTitle
                                     class="text-lg font-semibold text-slate-900"
@@ -51,7 +52,7 @@
                         </div>
 
                         <!-- Form -->
-                        <div class="max-h-[70vh] space-y-5 overflow-y-auto px-6 py-5">
+                        <div class="account-form-body max-h-[70vh] space-y-4 overflow-y-auto px-5 py-4">
                             <div
                                 v-if="errorMessage"
                                 role="alert"
@@ -64,7 +65,7 @@
                             <div v-if="isCreate">
                                 <label
                                     for="form-account-code"
-                                    class="mb-2 block text-xs font-medium text-slate-700"
+                                    class="mb-1.5 block text-xs font-medium text-slate-700"
                                 >
                                     Account Code
                                     <span class="text-red-600">*</span>
@@ -79,11 +80,11 @@
                                     :disabled="submitting"
                                     :aria-invalid="!!fieldErrors.code"
                                     placeholder="Contoh: BANK-001"
-                                    class="h-10 w-full rounded-sm border bg-white px-3 font-mono text-sm text-slate-800 outline-none focus:ring-1 disabled:bg-slate-50"
+                                    class="h-10 w-full rounded-sm border bg-white px-3 font-mono text-sm text-slate-800 outline-none disabled:bg-slate-50"
                                     :class="
                                         fieldErrors.code
-                                            ? 'border-red-400 focus:border-red-500 focus:ring-red-500'
-                                            : 'border-slate-300 focus:border-blue-600 focus:ring-blue-600'
+                                            ? 'border-red-400 focus:border-red-500'
+                                            : 'border-slate-300 focus:border-blue-600'
                                     "
                                     @input="form.code = form.code.toUpperCase()"
                                 />
@@ -149,7 +150,7 @@
                             <div>
                                 <label
                                     for="form-account-name"
-                                    class="mb-2 block text-xs font-medium text-slate-700"
+                                    class="mb-1.5 block text-xs font-medium text-slate-700"
                                 >
                                     Account Name
                                     <span class="text-red-600">*</span>
@@ -163,11 +164,11 @@
                                     :disabled="submitting"
                                     :aria-invalid="!!fieldErrors.name"
                                     placeholder="Masukkan nama akun"
-                                    class="h-10 w-full rounded-sm border bg-white px-3 text-sm text-slate-800 outline-none focus:ring-1 disabled:bg-slate-50"
+                                    class="h-10 w-full rounded-sm border bg-white px-3 text-sm text-slate-800 outline-none disabled:bg-slate-50"
                                     :class="
                                         fieldErrors.name
-                                            ? 'border-red-400 focus:border-red-500 focus:ring-red-500'
-                                            : 'border-slate-300 focus:border-blue-600 focus:ring-blue-600'
+                                            ? 'border-red-400 focus:border-red-500'
+                                            : 'border-slate-300 focus:border-blue-600'
                                     "
                                 />
 
@@ -184,7 +185,7 @@
                             <div>
                                 <label
                                     for="form-account-description"
-                                    class="mb-2 block text-xs font-medium text-slate-700"
+                                    class="mb-1.5 block text-xs font-medium text-slate-700"
                                 >
                                     Description
                                     <span class="font-normal text-slate-400">
@@ -200,11 +201,11 @@
                                     :disabled="submitting"
                                     :aria-invalid="!!fieldErrors.description"
                                     placeholder="Keterangan tambahan akun"
-                                    class="w-full resize-y rounded-sm border bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:ring-1 disabled:bg-slate-50"
+                                    class="w-full resize-y rounded-sm border bg-white px-3 py-2 text-sm text-slate-800 outline-none disabled:bg-slate-50"
                                     :class="
                                         fieldErrors.description
-                                            ? 'border-red-400 focus:border-red-500 focus:ring-red-500'
-                                            : 'border-slate-300 focus:border-blue-600 focus:ring-blue-600'
+                                            ? 'border-red-400 focus:border-red-500'
+                                            : 'border-slate-300 focus:border-blue-600'
                                     "
                                 ></textarea>
 
@@ -228,7 +229,7 @@
                         </div>
 
                         <!-- Actions -->
-                        <div class="flex items-center justify-end gap-3 border-t border-slate-200 px-6 py-4">
+                        <div class="flex items-center justify-end gap-3 border-t border-slate-200 px-5 py-4">
                             <button
                                 type="button"
                                 :disabled="submitting"
@@ -525,3 +526,27 @@ async function handleSubmit() {
     }
 }
 </script>
+
+<style scoped>
+.account-dialog-shell { --app-select-radius: 5px; --app-select-option-padding: 8px; --app-select-label-gap: 6px; --app-select-menu-shadow: 0 4px 12px #0f172a0d; }
+.account-dialog-shell :deep(.account-dialog-panel) { border-radius: 8px; box-shadow: 0 8px 24px #0f172a1a; }
+.account-form { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+.account-form > div { flex-shrink: 0; }
+.account-form .account-form-body { min-height: 0; max-height: none; flex: 1 1 auto; overscroll-behavior: contain; }
+.account-form :is(input, textarea, button) { border-radius: 5px; }
+.account-form input { height: var(--control-height); }
+.account-form textarea { min-height: 80px; }
+.account-form :is(input, textarea)::placeholder { color: var(--color-text-muted); font-size: var(--secondary-size); }
+.account-form button { min-height: 36px; }
+.account-form button.h-10 { height: var(--control-height); }
+.account-form button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.account-form :is(input, textarea) { border-width: 1px; box-shadow: none; }
+.account-form :is(input, textarea):focus:not(:disabled),
+.account-dialog-shell :deep(.app-select-trigger:focus:not(:disabled)) { border: 2px solid var(--color-primary); outline: none; box-shadow: none; padding-inline: calc(var(--space-3) - 1px); }
+.account-form textarea:focus:not(:disabled) { padding-block: calc(var(--space-2) - 1px); }
+.account-form :is(input, textarea)[aria-invalid="true"]:focus:not(:disabled) { border-color: var(--color-danger); }
+.account-form [role="alert"] { color: var(--color-danger); }
+.account-form .grid { border-radius: 5px; }
+@media (max-width: 639px) { .account-form { max-height: calc(100dvh - 32px); } }
+@media (prefers-reduced-motion: reduce) { .account-form .animate-spin { animation: none; } }
+</style>
