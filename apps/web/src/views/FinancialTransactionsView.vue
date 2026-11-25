@@ -1,6 +1,6 @@
 
 <template>
-    <section class="space-y-5">
+    <section class="history-pilot space-y-5">
         <!-- Page heading -->
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -25,10 +25,10 @@
 
         <!-- Filters -->
         <div
-            class="rounded-sm border border-slate-200 bg-white p-4"
+            class="history-filters rounded-sm border border-slate-200 bg-white p-4"
         >
             <div
-                class="grid gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_170px_170px_auto]"
+                class="history-filter-grid"
             >
                 <AppSelect
                     :model-value="typeFilter"
@@ -46,44 +46,13 @@
                     @update:model-value="setStatusFilter"
                 />
 
-                <div class="min-w-0">
-                    <label
-                        for="transaction-posted-from"
-                        class="mb-2 block text-xs font-medium text-slate-600"
-                    >
-                        Posting From (WIB)
-                    </label>
+                <AppDatePicker id="transaction-posted-from" v-model="draftFromDate" label="Posting From (WIB)" :disabled="loading" :invalid="!!periodError" :reset-key="dateResetKey" :max-date="wibToday()" @validity-change="fromDateValid = $event" />
+                <AppDatePicker id="transaction-posted-to" v-model="draftToDate" label="Posting To (WIB)" :disabled="loading" :invalid="!!periodError" :reset-key="dateResetKey" :max-date="wibToday()" @validity-change="toDateValid = $event" />
 
-                    <input
-                        id="transaction-posted-from"
-                        v-model="draftFromDate"
-                        type="date"
-                        :disabled="loading"
-                        class="h-10 w-full min-w-0 rounded-sm border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none hover:border-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-50 disabled:opacity-60"
-                    />
-                </div>
-
-                <div class="min-w-0">
-                    <label
-                        for="transaction-posted-to"
-                        class="mb-2 block text-xs font-medium text-slate-600"
-                    >
-                        Posting To (WIB)
-                    </label>
-
-                    <input
-                        id="transaction-posted-to"
-                        v-model="draftToDate"
-                        type="date"
-                        :disabled="loading"
-                        class="h-10 w-full min-w-0 rounded-sm border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none hover:border-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-50 disabled:opacity-60"
-                    />
-                </div>
-
-                <div class="flex flex-wrap items-end gap-2">
+                <div class="history-filter-actions flex flex-wrap items-end gap-2">
                     <button
                         type="button"
-                        :disabled="loading"
+                        :disabled="loading || !fromDateValid || !toDateValid"
                         class="flex h-10 items-center gap-2 rounded-sm bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                         @click="applyPeriod"
                     >
@@ -95,7 +64,7 @@
                         type="button"
                         :disabled="loading"
                         class="flex h-10 items-center gap-2 rounded-sm border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        @click="resetFilters"
+                        @click="resetFilters(); dateResetKey++"
                     >
                         Reset
                     </button>
@@ -107,6 +76,13 @@
                 (postedAt) dalam zona WIB.
                 Perubahan tanggal diterapkan setelah menekan Apply.
             </p>
+        </div>
+
+        <div v-if="typeFilter !== 'ALL' || statusFilter !== 'ALL' || appliedPeriod.postedFrom || appliedPeriod.postedTo" class="history-active-filters" role="status" aria-label="Filter aktif">
+            <span class="font-medium">Filter aktif</span>
+            <span v-if="typeFilter !== 'ALL'">{{ transactionTypeLabel(typeFilter) }}</span>
+            <span v-if="statusFilter !== 'ALL'">{{ statusFilter }}</span>
+            <span v-if="appliedPeriod.postedFrom || appliedPeriod.postedTo">Periode posting (WIB)</span>
         </div>
 
         <!-- Date validation -->
@@ -147,10 +123,10 @@
 
         <!-- Transactions table -->
         <div
-            class="overflow-hidden rounded-sm border border-slate-200 bg-white"
+            class="history-directory overflow-hidden rounded-sm border border-slate-200 bg-white"
         >
             <div
-                class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4"
+                class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3"
             >
                 <div>
                     <h2 class="text-sm font-semibold text-slate-800">
@@ -178,37 +154,38 @@
             </div>
 
             <div
-                class="overflow-x-auto"
+                class="history-table-scroll overflow-x-auto"
+                role="region" aria-label="Tabel riwayat transaksi" tabindex="0"
                 :aria-busy="loading"
             >
                 <table
-                    class="w-full min-w-[1050px] border-collapse text-left"
+                    class="w-full min-w-[800px] border-collapse text-left"
                 >
                     <thead class="bg-slate-50">
                         <tr
                             class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                         >
-                            <th class="px-5 py-3">
+                            <th class="px-4 py-3">
                                 Transaction No.
                             </th>
 
-                            <th class="px-5 py-3">
+                            <th class="px-4 py-3">
                                 Type
                             </th>
 
-                            <th class="px-5 py-3 text-right">
+                            <th class="px-4 py-3 text-right">
                                 Amount
                             </th>
 
-                            <th class="px-5 py-3">
+                            <th class="px-4 py-3">
                                 Transaction Date
                             </th>
 
-                            <th class="px-5 py-3">
+                            <th class="px-4 py-3">
                                 Posted At
                             </th>
 
-                            <th class="px-5 py-3">
+                            <th class="px-4 py-3">
                                 Status
                             </th>
                         </tr>
@@ -219,7 +196,7 @@
                         <tr v-if="loading">
                             <td
                                 colspan="6"
-                                class="px-5 py-16 text-center"
+                                class="px-4 py-10 text-center"
                             >
                                 <div
                                     class="flex items-center justify-center gap-2 text-sm text-slate-500"
@@ -238,7 +215,7 @@
                         <tr v-else-if="errorMessage">
                             <td
                                 colspan="6"
-                                class="px-5 py-12 text-center text-sm text-slate-500"
+                                class="px-4 py-10 text-center text-sm text-slate-500"
                             >
                                 Data transaksi tidak dapat ditampilkan.
                             </td>
@@ -248,7 +225,7 @@
                         <tr v-else-if="items.length === 0">
                             <td
                                 colspan="6"
-                                class="px-5 py-16 text-center"
+                                class="px-4 py-10 text-center"
                             >
                                 <div
                                     class="flex flex-col items-center gap-3"
@@ -283,8 +260,8 @@
                                 :key="transaction.id"
                                 class="hover:bg-slate-50"
                             >
-                                <td class="px-5 py-4">
-                                    
+                                <td class="px-4 py-3">
+
                                     <RouterLink
                                         :to="{
                                             name: 'financial-transaction-detail',
@@ -292,7 +269,7 @@
                                                 id: transaction.id
                                             }
                                         }"
-                                        class="inline-block max-w-[280px] break-all font-mono text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                                        class="history-identity inline-block break-all font-mono text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                                         :title="transaction.transactionNo"
                                     >
                                         {{ transaction.transactionNo }}
@@ -308,7 +285,7 @@
                                     </div>
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-4 py-3">
                                     <span
                                         class="text-xs font-medium text-slate-700"
                                     >
@@ -321,13 +298,13 @@
                                 </td>
 
                                 <td
-                                    class="px-5 py-4 text-right text-sm font-semibold tabular-nums text-slate-800"
+                                    class="px-4 py-3 text-right text-sm font-semibold tabular-nums text-slate-800"
                                 >
                                     {{ formatRupiah(transaction.amount) }}
                                 </td>
 
                                 <td
-                                    class="px-5 py-4 whitespace-nowrap text-xs text-slate-600"
+                                    class="px-4 py-3 whitespace-nowrap text-xs text-slate-600"
                                 >
                                     {{
                                         formatWibDateTime(
@@ -337,7 +314,7 @@
                                 </td>
 
                                 <td
-                                    class="px-5 py-4 whitespace-nowrap text-xs text-slate-600"
+                                    class="px-4 py-3 whitespace-nowrap text-xs text-slate-600"
                                 >
                                     {{
                                         formatWibDateTime(
@@ -346,9 +323,9 @@
                                     }}
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-4 py-3">
                                     <span
-                                        class="inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
+                                        class="history-status inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
                                         :class="
                                             transaction.status === 'POSTED'
                                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -366,7 +343,7 @@
 
             <!-- Pagination -->
             <div
-                class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-4"
+                class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3"
             >
                 <div class="text-xs text-slate-500">
                     Page {{ page + 1 }}
@@ -427,6 +404,7 @@ import {
 } from 'lucide-vue-next';
 
 import AppSelect from '../components/ui/AppSelect.vue';
+import AppDatePicker from '../components/ui/AppDatePicker.vue';
 
 import {
     useAuthStore
@@ -484,6 +462,8 @@ const statusOptions = [
 const typeFilter = ref('ALL');
 const statusFilter = ref('ALL');
 
+const wibToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const fromDateValid = ref(true), toDateValid = ref(true), dateResetKey = ref(0);
 const draftFromDate = ref('');
 const draftToDate = ref('');
 
@@ -660,3 +640,37 @@ watch(
     }
 );
 </script>
+
+<style scoped>
+.history-pilot { --app-select-radius: 5px; --app-select-option-padding: 8px; --app-select-label-gap: 6px; --app-select-menu-shadow: 0 4px 12px #0f172a0d; min-width: 0; color: var(--color-text-primary); }
+.history-pilot h1 { font-size: var(--page-title-size); }
+.history-pilot > div { border-radius: 8px; }
+.history-filters { padding: var(--space-4); }
+.history-filter-grid { display: grid; gap: var(--space-4); align-items: end; }
+.history-pilot button { border-radius: 5px; min-height: 36px; }
+.history-pilot button.h-10, .history-pilot input { height: var(--control-height); }
+.history-pilot input { border-radius: 5px; box-shadow: none; }
+.history-pilot input:focus:not(:disabled), .history-pilot :deep(.app-select-trigger:focus:not(:disabled)) { border: 2px solid var(--color-primary); outline: none; box-shadow: none; padding-inline: calc(var(--space-3) - 1px); }
+.history-pilot :is(button, a, [tabindex]):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.history-pilot button:disabled { opacity: .5; }
+.history-pilot .history-active-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--label-size); }
+.history-active-filters > span:not(:first-child) { border: 1px solid var(--color-border); border-radius: 4px; padding: 2px var(--space-2); background: var(--color-surface); }
+.history-active-filters > span:first-child { align-self: center; }
+.history-directory table { table-layout: fixed; }
+.history-directory th { text-transform: none; letter-spacing: normal; font-size: var(--label-size); font-weight: 500; color: var(--color-text-secondary); }
+.history-directory th:first-child { width: 28%; }
+.history-directory th:nth-child(2) { width: 15%; }
+.history-directory th:nth-child(3) { width: 15%; }
+.history-directory th:nth-child(4), .history-directory th:nth-child(5) { width: 16%; }
+.history-directory th:last-child { width: 10%; }
+.history-directory td { vertical-align: middle; overflow-wrap: anywhere; }
+.history-directory td:nth-child(3) { white-space: nowrap; }
+.history-directory td:nth-child(4), .history-directory td:nth-child(5) { white-space: normal; line-height: 1.6; }
+.history-identity { max-width: 100%; font-weight: 500; line-height: 1.6; }
+.history-directory .history-status { border-radius: 4px; padding-block: 2px; font-size: var(--label-size); }
+.history-directory tbody tr:focus-within { background: var(--color-canvas); }
+@media (min-width: 640px) { .history-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .history-filters { padding: var(--space-5); } .history-filter-actions { grid-column: 1 / -1; justify-content: flex-end; } }
+@media (min-width: 1024px) { .history-filter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1440px) { .history-filter-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 165px 165px auto; } .history-filter-actions { grid-column: auto; } }
+@media (prefers-reduced-motion: reduce) { .history-pilot .animate-spin { animation: none; } }
+</style>
