@@ -95,6 +95,10 @@ import {
 } from 'lucide-vue-next';
 
 const props = defineProps({
+    placeholder: {
+        type: String,
+        default: 'Select option'
+    },
     modelValue: {
         type: String,
         required: true
@@ -121,7 +125,7 @@ const selectedOption = computed(() => props.options.find(
     (option) => option.value === props.modelValue
 ));
 
-const selectedLabel = computed(() => selectedOption.value?.label ?? 'Select option');
+const selectedLabel = computed(() => selectedOption.value?.label ?? props.placeholder);
 </script>
 
 <style scoped>

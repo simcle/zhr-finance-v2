@@ -22,11 +22,11 @@ for (const path of paths) {
  });
 }
 const select = descriptors.get('components/ui/AppSelect.vue');
-async function renderSelect(props) {
+async function renderSelect(props, showOptions = false) {
  const script = compileScript(select, { id: 'enterprise-select' });
  const code = script.content.replace(/^import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/gm, (_m, bindings, source) => `const ${bindings} = imports[${JSON.stringify(source)}];`).replace('export default', 'return');
  const component = new Function('imports', code)({ vue: Vue, '@headlessui/vue': HeadlessUI, 'lucide-vue-next': Icons });
- const template = compileTemplate({ source: select.template.content, filename: 'AppSelect.vue', id: 'enterprise-select', compilerOptions: { mode: 'function', bindingMetadata: script.bindings } });
+ const template = compileTemplate({ source: showOptions ? select.template.content.replace(/<Transition[\s\S]*?>/, '').replace('</Transition>', '').replace('<ListboxOptions', '<ListboxOptions static') : select.template.content, filename: 'AppSelect.vue', id: 'enterprise-select', compilerOptions: { mode: 'function', bindingMetadata: script.bindings } });
  component.render = new Function('Vue', template.code)(Vue);
  return renderToString(Vue.createSSRApp(component, props));
 }
@@ -118,4 +118,22 @@ test('Pilot focus uses a 2px border with no ring and compensates inner spacing',
  assert.match(dialog.styles[0].content, /\[aria-invalid="true"\]:focus:not\(:disabled\)\s*\{ border-color: var\(--color-danger\)/);
  // Shared control keeps its original keyboard treatment outside the scoped pilot.
  assert.match(select.template.content, /focus-visible:ring-2/);
+});
+
+
+test('Explicit placeholder is trigger-only and never a Listbox option or checkmark', async () => {
+ const html=await renderSelect({modelValue:'',label:'Account',placeholder:'Select Physical Account',options:[{value:'real-account',label:'BANK-123 — Nama rekening'}]},true);
+ assert.equal((html.match(/Select Physical Account/g)??[]).length,1);
+ const list=html.slice(html.indexOf('<ul'));
+ assert.doesNotMatch(list,/Select Physical Account/);
+ assert.match(list,/BANK-123 — Nama rekening/);
+ assert.doesNotMatch(list,/aria-selected="true"|lucide-check/);
+});
+test('Actual selected option receives checkmark and selected semantics',async()=>{
+ const html=await renderSelect({modelValue:'real-account',label:'Account',placeholder:'Select Physical Account',options:[{value:'real-account',label:'BANK-123 — Nama rekening'}]},true);
+ assert.match(html,/aria-selected="true"/);assert.match(html,/lucide-check/);assert.doesNotMatch(html,/app-select-placeholder/);
+});
+test('Custom placeholder does not discard legitimate empty-string filter option',async()=>{
+ const html=await renderSelect({modelValue:'',label:'Filter',placeholder:'Choose',options},true);
+ assert.match(html,/Semua tipe/);assert.match(html,/aria-selected="true"/);assert.match(html,/lucide-check/);assert.doesNotMatch(html,/>Choose</);
 });
