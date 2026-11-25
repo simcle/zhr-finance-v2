@@ -2,13 +2,13 @@
 <template>
     <div
         v-if="route.meta.requiresAuth"
-        class="min-h-screen bg-slate-50"
+        class="app-shell min-h-screen bg-slate-50"
     >
         <aside
-            class="fixed inset-y-0 left-0 z-30 hidden w-[255px] bg-slate-900 text-slate-100 md:block"
+            class="shell-sidebar fixed inset-y-0 left-0 z-30 hidden w-[255px] bg-slate-900 text-slate-100 md:block"
         >
             <div
-                class="flex h-[59px] items-center border-b border-slate-700 px-5"
+                class="shell-brand flex h-[59px] items-center border-b border-slate-700 px-5"
             >
                 <div>
                     <div
@@ -23,16 +23,17 @@
                 </div>
             </div>
 
-            <nav class="p-3">
+            <nav class="shell-nav p-3" aria-label="Navigasi utama">
                 <div
-                    class="mb-3 px-3 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                    class="shell-nav-heading mb-3 px-3 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
                 >
                     Workspace
                 </div>
 
                 <RouterLink
                     to="/"
-                    class="flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'overview' ? 'page' : undefined"
+                    class="shell-nav-link flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.name === 'overview'
                             ? 'bg-slate-700 text-white'
@@ -44,14 +45,15 @@
                 </RouterLink>
 
                 <div
-                    class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                    class="shell-nav-heading mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
                 >
                     Financial Operations
                 </div>
 
                 <RouterLink
                     to="/accounts"
-                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'physical-accounts' ? 'page' : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.name === 'physical-accounts'
                             ? 'bg-slate-700 text-white'
@@ -64,7 +66,8 @@
 
                 <RouterLink
                     to="/transactions"
-                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.path.startsWith('/transactions') ? (route.path === '/transactions' ? 'page' : 'location') : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.path.startsWith('/transactions')
                             ? 'bg-slate-700 text-white'
@@ -79,7 +82,8 @@
                 <RouterLink
                     v-if="auth.canManageAccounts"
                     to="/cash-in"
-                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'cash-in' ? 'page' : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.name === 'cash-in'
                             ? 'bg-slate-700 text-white'
@@ -93,7 +97,8 @@
                 <RouterLink
                     v-if="auth.canManageAccounts"
                     to="/cash-out"
-                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'cash-out' ? 'page' : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.name === 'cash-out'
                             ? 'bg-slate-700 text-white'
@@ -107,7 +112,8 @@
                 <RouterLink
                     v-if="auth.canManageAccounts"
                     to="/reallocation"
-                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'reallocation' ? 'page' : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.name === 'reallocation'
                             ? 'bg-slate-700 text-white'
@@ -121,7 +127,8 @@
                 <RouterLink
                     v-if="auth.canManageAccounts"
                     to="/book-transfer"
-                    class="mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'book-transfer' ? 'page' : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center gap-3 rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="
                         route.name === 'book-transfer'
                             ? 'bg-slate-700 text-white'
@@ -144,7 +151,7 @@
                 </div>
 
                 <div
-                    class="mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                    class="shell-nav-heading mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
                 >
                     Administration
                 </div>
@@ -152,15 +159,16 @@
                 <RouterLink
                     v-if="canReadAllocationSettings(auth)"
                     to="/allocation-settings"
-                    class="mt-2 flex h-10 items-center rounded-sm px-3 text-sm font-medium transition-colors"
+                    :aria-current="route.name === 'allocation-settings' ? 'page' : undefined"
+                    class="shell-nav-link mt-2 flex h-10 items-center rounded-sm px-3 text-sm font-medium transition-colors"
                     :class="route.name === 'allocation-settings' ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"
-                >Allocation Settings</RouterLink>
+                ><Landmark :size="17" /><span>Allocation Settings</span></RouterLink>
             </nav>
         </aside>
 
-        <div class="md:pl-[255px]">
+        <div class="shell-workspace md:pl-[255px]">
             <header
-                class="sticky top-0 z-20 flex h-[59px] items-center justify-between border-b border-slate-200 bg-white px-5"
+                class="shell-topbar sticky top-0 z-20 flex h-[59px] items-center justify-between border-b border-slate-200 bg-white px-5"
             >
                 <div class="flex items-center gap-3">
                     <Landmark
@@ -176,8 +184,9 @@
                 </div>
 
                 <div class="flex items-center gap-4">
-                    <div class="hidden text-right sm:block">
+                    <div class="shell-user hidden text-right sm:block">
                         <div
+                            :title="auth.user?.email"
                             class="max-w-[220px] truncate text-xs font-medium text-slate-700"
                         >
                             {{ auth.user?.email }}
@@ -191,7 +200,7 @@
                     <button
                         type="button"
                         :disabled="loggingOut"
-                        class="flex h-9 items-center gap-2 rounded-sm border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                        class="shell-logout flex h-9 items-center gap-2 rounded-sm border border-slate-200 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60"
                         @click="handleLogout"
                     >
                         <LogOut :size="15" />
@@ -205,7 +214,7 @@
                 </div>
             </header>
 
-            <main class="p-5">
+            <main class="shell-content p-5">
                 <div
                     v-if="logoutError"
                     role="alert"
@@ -278,3 +287,30 @@ async function handleLogout() {
     }
 }
 </script>
+
+<style scoped>
+/* Desktop shell only: page controls and mobile layout retain their own styles. */
+@media (min-width: 768px) {
+    .shell-sidebar { display: flex; flex-direction: column; width: var(--sidebar-width); }
+    .shell-brand { height: var(--navbar-height); min-height: var(--navbar-height); flex-shrink: 0; }
+    .shell-nav { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3); scrollbar-color: #64748b #0f172a; scrollbar-width: thin; }
+    .shell-nav-heading { margin-block: var(--space-5) var(--space-2); padding-top: 0; color: #94a3b8; font-size: 11px; letter-spacing: .08em; }
+    .shell-nav-heading:first-child { margin-top: var(--space-2); }
+    .shell-nav :deep(.shell-nav-link) { display: flex; align-items: center; gap: var(--space-3); height: var(--control-height); margin-top: var(--space-1); padding-inline: 10px var(--space-3); border-left: 2px solid transparent; border-radius: 5px; font-size: var(--secondary-size); line-height: 1.4; }
+    .shell-nav :deep(.shell-nav-link svg) { flex-shrink: 0; }
+    .shell-nav :deep(.shell-nav-link[aria-current]) { background: #1e293b; border-left-color: #60a5fa; color: #ffffff; }
+    .shell-nav :deep(.shell-nav-link:hover) { background: #1e293b; color: #ffffff; }
+    .shell-nav :deep(.shell-nav-link:focus-visible) { outline: 2px solid #93c5fd; outline-offset: 2px; }
+    .shell-workspace { min-width: 0; padding-left: var(--sidebar-width); }
+    .shell-topbar { height: var(--navbar-height); padding-inline: var(--space-5); gap: var(--space-4); }
+    .shell-topbar > div { min-width: 0; }
+    .shell-topbar > div:first-child { gap: var(--space-2); }
+    .shell-user { min-width: 0; padding-right: var(--space-4); border-right: 1px solid var(--color-border); }
+    .shell-user > div:first-child { max-width: clamp(100px, 15vw, 220px); font-size: var(--secondary-size); }
+    .shell-user > div:last-child { margin-top: 2px; font-size: var(--label-size); color: var(--color-text-muted); }
+    .shell-logout { min-height: 36px; flex-shrink: 0; border-radius: 5px; border-color: var(--color-control-border); color: var(--color-text-secondary); }
+    .shell-logout:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .shell-content { min-width: 0; padding: var(--space-5); }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) { .shell-nav :deep(.shell-nav-link) { transition: none; } }
+</style>
