@@ -1,6 +1,6 @@
 
 <template>
-    <section class="space-y-5">
+    <section class="reallocation-pilot space-y-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
                 <h1 class="text-[22px] font-semibold tracking-tight text-slate-900">
@@ -108,7 +108,7 @@
                 {{ errorMessage }}
             </div>
 
-            <div v-if="!pendingAttempt && !blocked && !recovery.state.confirmedId" class="max-w-[850px] rounded-sm border border-slate-200 bg-white">
+            <div v-if="!pendingAttempt && !blocked && !recovery.state.confirmedId" class="reallocation-panel max-w-[850px] rounded-sm border border-slate-200 bg-white">
                 <div class="border-b border-slate-200 px-6 py-5">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Reallocation Information
@@ -125,7 +125,7 @@
                 >
                     <div>
                         <AppSelect v-model="form.sourceAllocationId" label="Allocation LEAF Sumber *"
-                            :options="allocationOptions" :disabled="formLocked || loadingAllocations" />
+                            :options="allocationOptions" :placeholder="loadingAllocations ? 'Loading allocations...' : 'Select Allocation LEAF'" :disabled="formLocked || loadingAllocations" />
                         <p v-if="fieldErrors.sourceAllocationId" role="alert" class="mt-2 text-xs text-red-600">{{ fieldErrors.sourceAllocationId }}</p>
                     </div>
 
@@ -133,12 +133,9 @@
                         <AppSelect
                             v-model="form.destinationAllocationId"
                             label="Allocation LEAF Tujuan *"
-                            :options="allocationOptions"
+                            :options="allocationOptions" :placeholder="loadingAllocations ? 'Loading allocations...' : 'Select Allocation LEAF'"
                             :disabled="formLocked || loadingAllocations"
                         />
-                        <p v-if="selectedAllocation" class="mt-2 break-words text-xs text-slate-600">
-                            {{ allocationPathLabel(selectedAllocation) }}
-                        </p>
                         <p v-if="fieldErrors.destinationAllocationId" role="alert" class="mt-2 text-xs text-red-600">
                             {{ fieldErrors.destinationAllocationId }}
                         </p>
@@ -154,7 +151,7 @@
                         <p v-if="allocationError" role="alert" class="mt-2 text-xs text-red-600">{{ allocationError }}</p>
                     </div>
 
-                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4 text-sm" aria-label="Saldo Allocation">
+                    <div class="reallocation-balances rounded-sm border border-slate-200 bg-slate-50 p-4 text-sm" aria-label="Saldo Allocation">
                         <p>Saldo tersedia sumber: <strong>{{ sourceBalance === undefined ? 'Tidak tersedia' : formatRupiah(sourceBalance) }}</strong></p>
                         <p>Saldo terkini tujuan: <strong>{{ destinationBalance === undefined ? 'Tidak tersedia' : formatRupiah(destinationBalance) }}</strong></p>
                         <p v-if="balanceSnapshot" class="mt-2 text-xs text-slate-500">Snapshot dibaca: {{ utcToWibLocal(balanceSnapshot.snapshotAt).replace('T', ' ') }} WIB.</p>
@@ -171,7 +168,7 @@
                             Amount (IDR) *
                         </label>
 
-                        <input
+                        <AppRupiahInput
                             id="reallocation-amount"
                             v-model="form.amount"
                             type="text"
@@ -184,7 +181,7 @@
                         />
 
                         <p class="mt-1 text-xs text-slate-500">
-                            Gunakan angka bulat tanpa titik, koma, atau simbol Rp.
+                            Masukkan nominal dalam Rupiah, contoh 10.000. Tanpa desimal.
                         </p>
 
                         <p
@@ -197,22 +194,7 @@
                     </div>
 
                     <div>
-                        <label
-                            for="reallocation-date"
-                            class="mb-2 block text-xs font-medium text-slate-700"
-                        >
-                            Transaction Date & Time (WIB) *
-                        </label>
-
-                        <input
-                            id="reallocation-date"
-                            v-model="form.transactionLocal"
-                            type="datetime-local"
-                            step="60"
-                            :disabled="formLocked"
-                            :aria-invalid="!!fieldErrors.transactionAt"
-                            class="h-10 w-full rounded-sm border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 disabled:bg-slate-50"
-                        />
+                        <AppDateTimePicker id="reallocation-date" v-model="form.transactionLocal" label="Transaction Date & Time (WIB) *" :disabled="formLocked" :invalid="!!fieldErrors.transactionAt" />
 
                         <p class="mt-1 text-xs text-slate-500">
                             Zona waktu tetap Asia/Jakarta (UTC+07:00).
@@ -227,7 +209,7 @@
                         </p>
                     </div>
 
-                    <div>
+                    <div class="reallocation-description">
                         <label
                             for="reallocation-description"
                             class="mb-2 block text-xs font-medium text-slate-700"
@@ -235,15 +217,15 @@
                             Description (Optional)
                         </label>
 
-                        <textarea
+                        <input
                             id="reallocation-description"
                             v-model="form.description"
-                            rows="3"
+                            type="text"
                             maxlength="500"
                             :disabled="formLocked"
                             placeholder="Keterangan pemindahan dana"
-                            class="w-full resize-y rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 disabled:bg-slate-50"
-                        ></textarea>
+                            class="h-10 w-full rounded-sm border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                        />
 
                         <p
                             v-if="fieldErrors.description"
@@ -254,7 +236,7 @@
                         </p>
                     </div>
 
-                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4">
+                    <div class="reallocation-debit-info rounded-sm border border-slate-200 bg-slate-50 p-4">
                         <div class="text-xs font-semibold text-slate-700">
                             Pemindahan internal
                         </div>
@@ -268,7 +250,7 @@
 
                     <div
                         v-if="!preview"
-                        class="flex justify-end border-t border-slate-200 pt-5"
+                        class="reallocation-form-actions flex justify-end border-t border-slate-200 pt-5"
                     >
                         <button
                             type="submit"
@@ -286,10 +268,11 @@
 
             <div
                 v-if="preview && !pendingAttempt && !blocked && !submitting"
-                class="max-w-[850px] rounded-sm border border-slate-300 bg-white"
+                ref="confirmationPanel"
+                class="reallocation-review max-w-[850px] rounded-sm border border-slate-300 bg-white"
             >
                 <div class="border-b border-slate-200 px-6 py-4">
-                    <h2 class="text-sm font-semibold text-slate-900">
+                    <h2 ref="confirmationHeading" tabindex="-1" class="text-sm font-semibold text-slate-900">
                         Confirm Reallocation
                     </h2>
 
@@ -306,7 +289,7 @@
                         </p>
                     </div>
 
-                    <div>
+                    <div class="reallocation-review-amount">
                         <p class="text-xs text-slate-500">Amount</p>
                         <p class="mt-1 text-lg font-semibold text-slate-900">
                             {{ formatRupiah(preview.amount) }}
@@ -375,11 +358,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { LoaderCircle } from 'lucide-vue-next';
 import { USER_ROLE } from '@zhr-finance/contracts';
 import AppSelect from '../components/ui/AppSelect.vue';
+import AppRupiahInput from '../components/ui/AppRupiahInput.vue';
+import AppDateTimePicker from '../components/ui/AppDateTimePicker.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { ApiError } from '../services/api.js';
 import { ReallocationValidationError, postReallocation } from '../services/reallocation.js';
@@ -412,6 +397,7 @@ const allocations = ref([]);
 const loadingAllocations = ref(false);
 const allocationError = ref(''), errorMessage = ref('');
 const preview = ref(null);
+const confirmationPanel = ref(null), confirmationHeading = ref(null);
 const catalogRequiresRefresh = ref(false);
 const balanceSnapshot = ref(null), balanceLoading = ref(false), balanceError = ref('');
 const reviewing = ref(false), reviewEstimate = ref(null);
@@ -434,7 +420,6 @@ const formLocked = computed(() => reviewing.value || blocked.value || !!recovery
 const selectedSource = computed(() => allocations.value.find(node => node.id === form.sourceAllocationId));
 const selectedAllocation = computed(() => allocations.value.find(node => node.id === form.destinationAllocationId));
 const allocationOptions = computed(() => [
-    { value: '', label: loadingAllocations.value ? 'Loading allocations...' : 'Select Allocation LEAF' },
     ...allocations.value.map(allocation => ({ value: allocation.id, label: allocationPathLabel(allocation) }))
 ]);
 
@@ -516,7 +501,18 @@ async function reviewPosting() {
         if (estimate?.error) { fieldErrors.amount = estimate.error; return; }
         reviewEstimate.value = estimate;
         preview.value = draft;
+        void scrollToConfirmation(preview.value);
     } finally { reviewing.value = false; }
+}
+
+async function scrollToConfirmation(review) {
+    await nextTick();
+    if (preview.value !== review || pendingAttempt.value || submitting.value || blocked.value) return;
+    const panel = confirmationPanel.value;
+    if (!panel) return;
+    const reducedMotion = panel.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    panel.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    confirmationHeading.value?.focus?.({ preventScroll: true });
 }
 
 async function sendAttempt() {
@@ -565,3 +561,57 @@ onMounted(() => {
     }
 });
 </script>
+
+<style scoped>
+.reallocation-review { scroll-margin-top: calc(var(--navbar-height) + var(--space-4)); }
+.reallocation-pilot { width: 100%; max-width: 1100px; min-width: 0; margin-inline: auto; }
+/* Desktop presentation only; the posting/recovery state machine is unchanged. */
+@media (min-width: 768px) {
+    .reallocation-pilot { --app-select-radius: 5px; --app-select-option-padding: 8px; --app-select-label-gap: 6px; --app-select-menu-shadow: 0 4px 12px #0f172a0d; min-width: 0; }
+    .reallocation-pilot h1 { font-size: var(--page-title-size); }
+    .reallocation-pilot > div { border-radius: 8px; }
+    .reallocation-panel, .reallocation-review { width: 100%; max-width: none; }
+    .reallocation-panel > div:first-child, .reallocation-review > div:first-child { padding: var(--space-4) var(--space-5); }
+    .reallocation-panel form { padding: var(--space-5); }
+    .reallocation-panel form > :not(:last-child) { margin-block-end: 0; }
+    .reallocation-panel form > * + * { margin-block-start: var(--space-4); }
+    .reallocation-empty-account :deep(.app-select-trigger:not(:disabled) .app-select-value) { color: var(--color-text-muted); font-size: var(--secondary-size); font-weight: 400; }
+    .reallocation-pilot label { margin-bottom: 6px; }
+    .reallocation-pilot :is(input, textarea, button), .reallocation-pilot :deep(a) { border-radius: 5px; }
+    .reallocation-pilot input { height: var(--control-height); }
+    .reallocation-pilot textarea { min-height: 80px; }
+    .reallocation-pilot :is(input, textarea) { border-width: 1px; box-shadow: none; }
+    .reallocation-pilot :is(input, textarea)::placeholder { color: var(--color-text-muted); font-size: var(--secondary-size); font-weight: 400; }
+    .reallocation-pilot :is(input, textarea):focus:not(:disabled), .reallocation-pilot :deep(.app-select-trigger:focus:not(:disabled)) { border: 2px solid var(--color-primary); outline: none; box-shadow: none; padding-inline: calc(var(--space-3) - 1px); }
+    .reallocation-pilot textarea:focus:not(:disabled) { padding-block: calc(var(--space-2) - 1px); }
+    .reallocation-pilot :is(input, textarea)[aria-invalid="true"] { border-color: var(--color-danger); }
+    .reallocation-pilot button { min-height: 36px; }
+    .reallocation-pilot button.h-10 { height: var(--control-height); }
+    .reallocation-pilot :is(button, a):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .reallocation-pilot button:disabled { opacity: .5; }
+    .reallocation-pilot #reallocation-amount { font-variant-numeric: tabular-nums; font-weight: 500; }
+    .reallocation-panel .reallocation-debit-info { border-radius: 5px; border: 0; border-left: 2px solid var(--color-control-border); padding: var(--space-3) var(--space-4); }
+    .reallocation-review > .grid { padding: var(--space-5); gap: var(--space-4) var(--space-6); }
+    .reallocation-review > .grid > div { min-width: 0; overflow-wrap: anywhere; }
+    .reallocation-review-amount > p:last-child { font-size: var(--kpi-size); font-variant-numeric: tabular-nums; line-height: 1.3; }
+    .reallocation-review > div:last-child { padding: var(--space-4) var(--space-5); gap: var(--space-2); }
+    .reallocation-pilot [role="alert"] { line-height: 1.6; }
+}
+@media (min-width: 1024px) {
+    .reallocation-panel form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); align-items: start; }
+    .reallocation-panel form > * { min-width: 0; margin-block: 0; }
+    .reallocation-panel form > * + * { margin-block-start: 0; }
+    .reallocation-panel .reallocation-balances, .reallocation-panel .reallocation-description, .reallocation-panel .reallocation-debit-info, .reallocation-panel .reallocation-form-actions { grid-column: 1 / -1; }
+    .reallocation-panel .reallocation-form-actions { padding-top: var(--space-4); }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) { .reallocation-pilot .animate-spin { animation: none; } }
+
+
+@media (min-width: 768px) {
+    .reallocation-balances { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--space-2) var(--space-5); }
+    .reallocation-balances > p:nth-child(-n+2) { min-width: 0; padding-left: var(--space-3); border-left: 2px solid var(--color-control-border); }
+    .reallocation-balances > p:nth-child(n+3) { grid-column: 1 / -1; margin-top: 0; }
+    .reallocation-review dl[aria-label="Estimasi saldo"] { margin-inline: var(--space-5); padding: var(--space-3); background: var(--color-canvas); border-radius: 5px; }
+    .reallocation-review dl[aria-label="Estimasi saldo"] dd { margin-top: var(--space-1); font-variant-numeric: tabular-nums; }
+}
+</style>

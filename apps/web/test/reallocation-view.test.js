@@ -11,6 +11,7 @@ import { createReallocationRecovery } from '../src/services/reallocation-recover
 import { allocationPathLabel } from '../src/services/cash-out-allocations.js';
 import { buildReallocationReview } from '../src/utils/reallocation-review.js';
 import { currentWibLocal, utcToWibLocal } from '../src/utils/cash-in-wib.js';
+import { formatRupiahInput } from '../src/utils/rupiah-input.js';
 import { formatRupiah } from '../src/utils/money.js';
 
 // Compile the actual SFC script and template. A small Vue host renderer replaces
@@ -46,7 +47,7 @@ after(() => {
 });
 
 function hostNode(type, text = '') {
-    return { type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
+    return { scrollCalls:[],focusCalls:[],scrollIntoView(options){this.scrollCalls.push(options);},focus(options){this.focusCalls.push(options);}, type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
         getRootNode() { let root = this; while (root.parent) root = root.parent; return root; },
         addEventListener(name, callback) { this.listeners[name] = callback; },
         removeEventListener(name) { delete this.listeners[name]; } };
@@ -90,7 +91,7 @@ async function harness(options = {}) {
         vue: Vue,
         'vue-router': { RouterLink: { props: ['to'], setup: (_props, { slots }) => () => Vue.h('a', {}, slots.default?.()) }, useRouter: () => router, useRoute: () => ({ fullPath: '/reallocation' }) },
         'lucide-vue-next': { LoaderCircle: () => Vue.h('span') }, '@zhr-finance/contracts': { USER_ROLE },
-        '../components/ui/AppSelect.vue': { default: selector }, '../stores/auth.js': { useAuthStore: () => auth },
+        '../components/ui/AppSelect.vue': { default: selector }, '../components/ui/AppDateTimePicker.vue':{default:{props:['modelValue','disabled','invalid'],emits:['update:modelValue'],setup:(p,{emit})=>()=>Vue.h('button',{'data-datetime':true,disabled:p.disabled,'aria-invalid':p.invalid,onClick:()=>emit('update:modelValue','2026-11-25T11:00')},p.modelValue)}}, '../components/ui/AppRupiahInput.vue': {default:{props:['modelValue','disabled'],setup:p=>()=>Vue.h('input',{'data-amount':true,value:formatRupiahInput(p.modelValue),disabled:p.disabled})}}, '../stores/auth.js': { useAuthStore: () => auth },
         '../services/api.js': { ApiError },
         '../services/reallocation.js': { ReallocationValidationError, postReallocation: async payload => {
             calls.posts.push(structuredClone(payload));
@@ -177,8 +178,8 @@ test('E actual Edit button preserves every input and performs no storage/API ope
     await withView({}, async view => {
         view.fill(); const before = structuredClone(Vue.toRaw(view.state.form)); await view.review(); assert.ok(view.state.preview);
         await view.click('Edit'); assert.equal(view.state.preview, null); assert.deepEqual(Vue.toRaw(view.state.form), before);
-        assert.equal(find(view.root, node => node.props.id === 'reallocation-amount').value, before.amount);
-        assert.equal(find(view.root, node => node.props.id === 'reallocation-date').value, before.transactionLocal);
+        assert.equal(find(view.root, node => node.props.id === 'reallocation-amount').props.value, formatRupiahInput(before.amount));
+        assert.equal(content(find(view.root, node => node.props.id === 'reallocation-date')), before.transactionLocal);
         assert.equal(find(view.root, node => node.props.id === 'reallocation-description').value, before.description);
         assert.equal(view.calls.uuid, 0); assert.equal(view.calls.posts.length, 0); assert.equal(view.storageData.size, 0);
     });
@@ -335,3 +336,30 @@ test('Review is frozen while balances refresh and a second review does not dispa
         complete.forEach(fn=>fn());await reviewing;assert.ok(view.state.preview);
     });
 });
+
+
+test('Enterprise review preserves formatted display, integer payload and scrolls once after balances',async()=>withView({},async view=>{
+ view.fill();await flush();assert.equal(find(view.root,n=>n.props['data-amount']).props.value,'100.000');
+ assert.ok(view.state.allocationOptions.every(option=>option.value!==''));
+ await view.review();const panel=view.state.confirmationPanel;assert.deepEqual(panel.scrollCalls,[{behavior:'smooth',block:'start'}]);assert.deepEqual(view.state.confirmationHeading.focusCalls,[{preventScroll:true}]);
+ assert.equal(view.state.preview.amount,100000);const before={...view.state.form};await view.click('Edit');assert.deepEqual({...view.state.form},before);assert.equal(panel.scrollCalls.length,1);
+}));
+test('Invalid same-LEAF review never creates confirmation or scroll',async()=>withView({},async view=>{
+ view.fill();view.state.form.destinationAllocationId=view.state.form.sourceAllocationId;await view.review();assert.equal(view.state.confirmationPanel,null);assert.equal(view.state.preview,null);assert.equal(view.calls.posts.length,0);
+}));
+test('Reduced-motion reallocation review uses auto scroll and cancelled review stays still',async()=>withView({},async view=>{
+ view.fill();await view.review();const panel=view.state.confirmationPanel;panel.scrollCalls=[];panel.ownerDocument={defaultView:{matchMedia:()=>({matches:true})}};
+ await view.state.scrollToConfirmation(view.state.preview);assert.deepEqual(panel.scrollCalls,[{behavior:'auto',block:'start'}]);panel.scrollCalls=[];const old=view.state.preview;view.state.preview=null;await view.state.scrollToConfirmation(old);assert.deepEqual(panel.scrollCalls,[]);
+}));
+
+
+test('Description remains optional text input with 500-character validation and Edit round-trip',async()=>withView({},async view=>{
+ const field=find(view.root,n=>n.props.id==='reallocation-description');assert.equal(field.type,'input');assert.equal(field.props.type,'text');assert.equal(field.props.maxlength,'500');assert.equal(field.props.required,undefined);assert.equal(find(view.root,n=>n.type==='textarea'),null);
+ view.fill();view.state.form.description='a'.repeat(500);await view.review();assert.equal(view.state.preview.description.length,500);await view.click('Edit');assert.equal(view.state.form.description.length,500);
+ view.state.form.description='a'.repeat(501);await view.review();assert.equal(view.state.preview,null);assert.ok(view.state.fieldErrors.description);assert.equal(view.calls.posts.length,0);
+}));
+test('Unified DateTimePicker preserves WIB intent, balance estimates and six-field posting payload',async()=>withView({},async view=>{
+ view.fill();find(view.root,n=>n.props['data-datetime']).props.onClick();await flush();assert.equal(view.state.form.transactionLocal,'2026-11-25T11:00');assert.equal(view.calls.posts.length,0);
+ await view.review();assert.equal(view.state.preview.transactionAt,'2026-11-25T04:00:00.000Z');const estimate={...view.state.reviewEstimate};await view.click('Edit');assert.equal(view.state.form.transactionLocal,'2026-11-25T11:00');await view.review();assert.deepEqual({...view.state.reviewEstimate},estimate);
+ await view.click('Confirm & Post Reallocation');const payload=view.calls.posts[0];assert.equal(payload.transactionAt,'2026-11-25T04:00:00.000Z');assert.equal(payload.amount,100000);assert.deepEqual(Object.keys(payload).sort(),['sourceAllocationId','destinationAllocationId','amount','transactionAt','description','idempotencyKey'].sort());
+}));
