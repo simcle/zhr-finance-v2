@@ -256,10 +256,11 @@
 
             <div
                 v-if="preview && !pendingAttempt"
+                ref="confirmationPanel"
                 class="cash-in-review max-w-[850px] rounded-sm border border-slate-300 bg-white"
             >
                 <div class="border-b border-slate-200 px-6 py-4">
-                    <h2 class="text-sm font-semibold text-slate-900">
+                    <h2 ref="confirmationHeading" tabindex="-1" class="text-sm font-semibold text-slate-900">
                         Confirm Cash In
                     </h2>
 
@@ -341,6 +342,7 @@
 import {
     computed,
     onMounted,
+    nextTick,
     reactive,
     ref
 } from 'vue';
@@ -431,6 +433,7 @@ const accountError = ref('');
 const errorMessage = ref('');
 
 const preview = ref(null);
+const confirmationPanel = ref(null), confirmationHeading = ref(null);
 const pendingAttempt = computed(() => recovery.state.pending);
 const submitting = computed(() => recovery.state.submitting);
 const blocked = computed(() => recovery.state.blocked);
@@ -562,6 +565,7 @@ function reviewPosting() {
         });
 
         preview.value = toClientInput(validated);
+        void scrollToConfirmation(preview.value);
     } catch (error) {
         if (error instanceof CashInValidationError) {
             if (Object.hasOwn(fieldErrors, error.field)) {
@@ -578,6 +582,16 @@ function reviewPosting() {
     }
 }
 
+
+async function scrollToConfirmation(review) {
+    await nextTick();
+    if (preview.value !== review || pendingAttempt.value || submitting.value || blocked.value) return;
+    const panel = confirmationPanel.value;
+    if (!panel) return;
+    const reducedMotion = panel.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    panel.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    confirmationHeading.value?.focus?.({ preventScroll: true });
+}
 
 async function sendAttempt() {
     if (!canPost.value) return;
@@ -650,6 +664,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.cash-in-review { scroll-margin-top: calc(var(--navbar-height) + var(--space-4)); }
 .cash-in-pilot { width: 100%; max-width: 1100px; min-width: 0; margin-inline: auto; }
 /* Desktop presentation only; the posting/recovery state machine is unchanged. */
 @media (min-width: 768px) {

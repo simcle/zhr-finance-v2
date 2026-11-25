@@ -26,7 +26,7 @@ after(() => {
 });
 
 function hostNode(type, text = '') {
-    return { type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
+    return { scrollCalls: [], focusCalls: [], scrollIntoView(options) { this.scrollCalls.push(options); }, focus(options) { this.focusCalls.push(options); }, type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
         getRootNode() { let root = this; while (root.parent) root = root.parent; return root; },
         addEventListener(name, callback) { this.listeners[name] = callback; },
         removeEventListener(name) { delete this.listeners[name]; } };
@@ -136,3 +136,28 @@ test('Unified DateTimePicker applies one local value and review preserves exact 
  v.state.reviewPosting();assert.equal(v.state.preview.transactionAt,'2026-11-25T04:00:00.000Z');
  v.state.preview=null;await flush();assert.equal(v.state.form.transactionLocal,'2026-11-25T11:00');
 }));
+
+
+test('Successful Review scrolls exactly once after render and focuses heading without extra scroll',async()=>view({},async v=>{
+ assert.equal(v.state.confirmationPanel,null);v.fill();v.state.reviewPosting();assert.equal(v.state.confirmationPanel,null);
+ await flush();const panel=v.state.confirmationPanel;assert.deepEqual(panel.scrollCalls,[{behavior:'smooth',block:'start'}]);
+ assert.deepEqual(v.state.confirmationHeading.focusCalls,[{preventScroll:true}]);
+ v.state.reviewPosting();await flush();assert.equal(panel.scrollCalls.length,1);
+ const saved={...v.state.form};v.state.preview=null;await flush();assert.deepEqual({...v.state.form},saved);assert.equal(panel.scrollCalls.length,1);
+}));
+test('Invalid Review, field edits, initial load and account refresh do not scroll',async()=>view({},async v=>{
+ v.fill();v.state.form.amount='0';v.state.reviewPosting();await flush();assert.equal(v.state.confirmationPanel,null);
+ v.state.form.amount='1000';await flush();await v.state.loadAccounts();await flush();assert.equal(v.state.confirmationPanel,null);assert.equal(v.state.preview,null);
+}));
+test('Reduced motion uses immediate scroll, and cancelled review does not scroll',async()=>view({},async v=>{
+ v.fill();v.state.reviewPosting();
+ await Vue.nextTick();
+ // Test the same review helper after providing the host's browser motion preference.
+ const panel=v.state.confirmationPanel;panel.scrollCalls=[];
+ panel.ownerDocument={defaultView:{matchMedia:()=>({matches:true})}};
+ await v.state.scrollToConfirmation(v.state.preview);assert.deepEqual(panel.scrollCalls,[{behavior:'auto',block:'start'}]);
+ panel.scrollCalls=[];const old=v.state.preview;v.state.preview=null;await v.state.scrollToConfirmation(old);assert.deepEqual(panel.scrollCalls,[]);
+}));
+test('Confirmation scroll margin accounts for sticky topbar plus breathing room',()=>{
+ assert.match(descriptor.styles[0].content,/scroll-margin-top: calc\(var\(--navbar-height\) \+ var\(--space-4\)\)/);
+});
