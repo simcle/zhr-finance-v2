@@ -10,6 +10,7 @@ import { createCashOutRecovery } from '../src/services/cash-out-recovery.js';
 import { allocationPathLabel } from '../src/services/cash-out-allocations.js';
 import { buildCashOutReview } from '../src/utils/cash-out-review.js';
 import { currentWibLocal, utcToWibLocal } from '../src/utils/cash-in-wib.js';
+import { formatRupiahInput } from '../src/utils/rupiah-input.js';
 import { formatRupiah } from '../src/utils/money.js';
 
 // Compile the actual SFC script and template. A small Vue host renderer replaces
@@ -45,7 +46,7 @@ after(() => {
 });
 
 function hostNode(type, text = '') {
-    return { type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
+    return { scrollCalls: [], focusCalls: [], scrollIntoView(options) { this.scrollCalls.push(options); }, focus(options) { this.focusCalls.push(options); }, type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
         getRootNode() { let root = this; while (root.parent) root = root.parent; return root; },
         addEventListener(name, callback) { this.listeners[name] = callback; },
         removeEventListener(name) { delete this.listeners[name]; } };
@@ -89,7 +90,9 @@ async function harness(options = {}) {
         vue: Vue,
         'vue-router': { RouterLink: { props: ['to'], setup: (_props, { slots }) => () => Vue.h('a', {}, slots.default?.()) }, useRouter: () => router, useRoute: () => ({ fullPath: '/cash-out' }) },
         'lucide-vue-next': { LoaderCircle: () => Vue.h('span') }, '@zhr-finance/contracts': { USER_ROLE },
-        '../components/ui/AppSelect.vue': { default: selector }, '../stores/auth.js': { useAuthStore: () => auth },
+        '../components/ui/AppSelect.vue': { default: selector },
+        '../components/ui/AppRupiahInput.vue': { default: { props: ['modelValue','disabled'], setup: p => () => Vue.h('input', { 'data-amount': true, value: formatRupiahInput(p.modelValue), disabled:p.disabled }) } },
+        '../components/ui/AppDateTimePicker.vue': { default: { props: ['modelValue','disabled','invalid'], emits:['update:modelValue'], setup:(p,{emit})=>()=>Vue.h('button',{'data-datetime':true,disabled:p.disabled,onClick:()=>emit('update:modelValue','2026-11-25T11:00')},p.modelValue) } }, '../stores/auth.js': { useAuthStore: () => auth },
         '../services/api.js': { ApiError },
         '../services/cash-out.js': { CashOutValidationError, postCashOut: async payload => {
             calls.posts.push(structuredClone(payload));
@@ -172,8 +175,8 @@ test('E actual Edit button preserves every input and performs no storage/API ope
     await withView({}, async view => {
         view.fill(); const before = structuredClone(Vue.toRaw(view.state.form)); await view.review(); assert.ok(view.state.preview);
         await view.click('Edit'); assert.equal(view.state.preview, null); assert.deepEqual(Vue.toRaw(view.state.form), before);
-        assert.equal(find(view.root, node => node.props.id === 'cash-out-amount').value, before.amount);
-        assert.equal(find(view.root, node => node.props.id === 'cash-out-date').value, before.transactionLocal);
+        assert.equal(find(view.root, node => node.props.id === 'cash-out-amount').props.value, formatRupiahInput(before.amount));
+        assert.equal(content(find(view.root, node => node.props.id === 'cash-out-date')), before.transactionLocal);
         assert.equal(find(view.root, node => node.props.id === 'cash-out-description').value, before.description);
         assert.equal(view.calls.uuid, 0); assert.equal(view.calls.posts.length, 0); assert.equal(view.storageData.size, 0);
     });
@@ -221,4 +224,45 @@ test('J explicit retry sends the exact restored payload/key without catalogs or 
         assert.deepEqual(JSON.parse(view.storageData.get(KEY)).payload, pending);
         assert.equal(view.calls.uuid, 0); assert.equal(view.calls.accounts + view.calls.allocations, 0);
     });
+});
+
+
+test('Enterprise controls preserve formatted amount, draft date and exact six-field payload',async()=>withView({},async view=>{
+ view.fill();await flush();assert.equal(find(view.root,n=>n.props['data-amount']).props.value,'100.000');
+ assert.ok(view.state.accountOptions.every(option=>option.value!==''));assert.ok(view.state.allocationOptions.every(option=>option.value!==''));
+ find(view.root,n=>n.props['data-datetime']).props.onClick();await flush();assert.equal(view.state.form.transactionLocal,'2026-11-25T11:00');assert.equal(view.calls.posts.length,0);
+ await view.review();assert.equal(view.state.preview.transactionAt,'2026-11-25T04:00:00.000Z');assert.equal(view.state.preview.amount,100000);
+ await view.click('Confirm & Post Cash Out');assert.deepEqual(Object.keys(view.calls.posts[0]).sort(),['accountId','allocationId','amount','transactionAt','description','idempotencyKey'].sort());assert.equal(view.calls.posts[0].amount,100000);
+}));
+test('Empty optional description hides review row without fabricating balance data',async()=>withView({},async view=>{
+ view.fill();view.state.form.description='';await view.review();
+ const review=find(view.root,n=>typeof n.props.class==='string'&&n.props.class.split(' ').includes('cash-out-review'));
+ assert.ok(review);assert.doesNotMatch(content(review),/Description/);assert.match(view.text(),/Backend memvalidasi/);assert.doesNotMatch(view.text(),/Rp0/);
+}));
+
+
+test('Cash Out Review scrolls once after render and focuses confirmation without extra scroll',async()=>withView({},async view=>{
+ assert.equal(view.state.confirmationPanel,null);view.fill();view.state.reviewPosting();assert.equal(view.state.confirmationPanel,null);await flush();
+ const panel=view.state.confirmationPanel;assert.deepEqual(panel.scrollCalls,[{behavior:'smooth',block:'start'}]);assert.deepEqual(view.state.confirmationHeading.focusCalls,[{preventScroll:true}]);
+ view.state.reviewPosting();await flush();assert.equal(panel.scrollCalls.length,1);
+ const before={...view.state.form};await view.click('Edit');assert.deepEqual({...view.state.form},before);assert.equal(panel.scrollCalls.length,1);
+}));
+test('Invalid review and catalog refresh never create confirmation scroll',async()=>withView({},async view=>{
+ view.fill();view.state.form.allocationId='';await view.review();assert.equal(view.state.confirmationPanel,null);assert.ok(view.state.fieldErrors.allocationId);
+ await view.state.loadAccounts();await view.state.loadAllocations();assert.equal(view.state.confirmationPanel,null);
+}));
+test('Reduced motion uses auto; cancelled Cash Out review does not scroll',async()=>withView({},async view=>{
+ view.fill();await view.review();const panel=view.state.confirmationPanel;panel.scrollCalls=[];panel.ownerDocument={defaultView:{matchMedia:()=>({matches:true})}};
+ await view.state.scrollToConfirmation(view.state.preview);assert.deepEqual(panel.scrollCalls,[{behavior:'auto',block:'start'}]);
+ panel.scrollCalls=[];const old=view.state.preview;view.state.preview=null;await view.state.scrollToConfirmation(old);assert.deepEqual(panel.scrollCalls,[]);
+}));
+test('LEAF path appears only inside selector before review; selection and review identity remain intact',async()=>withView({},async view=>{
+ view.fill();await flush();const label=allocationPathLabel(view.state.selectedAllocation);
+ assert.equal(view.text().split(label).length-1,1);
+ const id=view.state.form.allocationId;await view.review();assert.equal(view.state.preview.allocationId,id);
+ const review=find(view.root,n=>typeof n.props.class==='string'&&n.props.class.split(' ').includes('cash-out-review'));
+ assert.ok(content(review).includes(label));
+}));
+test('Cash Out scroll margin includes sticky topbar and gap',()=>{
+ assert.match(descriptor.styles[0].content,/scroll-margin-top: calc\(var\(--navbar-height\) \+ var\(--space-4\)\)/);
 });

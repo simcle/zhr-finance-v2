@@ -1,6 +1,6 @@
 
 <template>
-    <section class="space-y-5">
+    <section class="cash-out-pilot space-y-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
                 <h1 class="text-[22px] font-semibold tracking-tight text-slate-900">
@@ -105,7 +105,7 @@
                 {{ errorMessage }}
             </div>
 
-            <div v-if="!pendingAttempt && !blocked" class="max-w-[850px] rounded-sm border border-slate-200 bg-white">
+            <div v-if="!pendingAttempt && !blocked" class="cash-out-panel max-w-[850px] rounded-sm border border-slate-200 bg-white">
                 <div class="border-b border-slate-200 px-6 py-5">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Cash Out Information
@@ -125,6 +125,7 @@
                             v-model="form.accountId"
                             label="Physical Account *"
                             :options="accountOptions"
+                            :placeholder="loadingAccounts ? 'Loading accounts...' : 'Select Physical Account'"
                             :disabled="formLocked || loadingAccounts"
                         />
 
@@ -169,11 +170,9 @@
                             v-model="form.allocationId"
                             label="Allocation LEAF *"
                             :options="allocationOptions"
+                            :placeholder="loadingAllocations ? 'Loading allocations...' : 'Select Allocation LEAF'"
                             :disabled="formLocked || loadingAllocations"
                         />
-                        <p v-if="selectedAllocation" class="mt-2 break-words text-xs text-slate-600">
-                            {{ allocationPathLabel(selectedAllocation) }}
-                        </p>
                         <p v-if="fieldErrors.allocationId" role="alert" class="mt-2 text-xs text-red-600">
                             {{ fieldErrors.allocationId }}
                         </p>
@@ -196,7 +195,7 @@
                             Amount (IDR) *
                         </label>
 
-                        <input
+                        <AppRupiahInput
                             id="cash-out-amount"
                             v-model="form.amount"
                             type="text"
@@ -209,7 +208,7 @@
                         />
 
                         <p class="mt-1 text-xs text-slate-500">
-                            Gunakan angka bulat tanpa titik, koma, atau simbol Rp.
+                            Masukkan nominal dalam Rupiah, contoh 10.000. Tanpa desimal.
                         </p>
 
                         <p
@@ -222,22 +221,7 @@
                     </div>
 
                     <div>
-                        <label
-                            for="cash-out-date"
-                            class="mb-2 block text-xs font-medium text-slate-700"
-                        >
-                            Transaction Date & Time (WIB) *
-                        </label>
-
-                        <input
-                            id="cash-out-date"
-                            v-model="form.transactionLocal"
-                            type="datetime-local"
-                            step="60"
-                            :disabled="formLocked"
-                            :aria-invalid="!!fieldErrors.transactionAt"
-                            class="h-10 w-full rounded-sm border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 disabled:bg-slate-50"
-                        />
+                        <AppDateTimePicker id="cash-out-date" v-model="form.transactionLocal" label="Transaction Date & Time (WIB) *" :disabled="formLocked" :invalid="!!fieldErrors.transactionAt" />
 
                         <p class="mt-1 text-xs text-slate-500">
                             Zona waktu tetap Asia/Jakarta (UTC+07:00).
@@ -252,7 +236,7 @@
                         </p>
                     </div>
 
-                    <div>
+                    <div class="cash-out-description">
                         <label
                             for="cash-out-description"
                             class="mb-2 block text-xs font-medium text-slate-700"
@@ -260,15 +244,15 @@
                             Description (Optional)
                         </label>
 
-                        <textarea
+                        <input
                             id="cash-out-description"
                             v-model="form.description"
-                            rows="3"
+                            type="text"
                             maxlength="500"
                             :disabled="formLocked"
                             placeholder="Keterangan pengeluaran dana"
-                            class="w-full resize-y rounded-sm border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 disabled:bg-slate-50"
-                        ></textarea>
+                            class="h-10 w-full rounded-sm border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                        />
 
                         <p
                             v-if="fieldErrors.description"
@@ -279,7 +263,7 @@
                         </p>
                     </div>
 
-                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4">
+                    <div class="cash-out-debit-info rounded-sm border border-slate-200 bg-slate-50 p-4">
                         <div class="text-xs font-semibold text-slate-700">
                             Debit Sources
                         </div>
@@ -289,11 +273,12 @@
                             Allocation LEAF yang dipilih dengan nominal yang sama.
                             Backend memvalidasi ketersediaan kedua sumber dana saat posting.
                         </p>
+                        <p class="mt-2 text-xs leading-5 text-slate-600">Saldo Physical Account dan Allocation LEAF tidak tersedia di form ini. Tidak ada dana yang direservasi saat review.</p>
                     </div>
 
                     <div
                         v-if="!preview"
-                        class="flex justify-end border-t border-slate-200 pt-5"
+                        class="cash-out-form-actions flex justify-end border-t border-slate-200 pt-5"
                     >
                         <button
                             type="submit"
@@ -313,10 +298,11 @@
 
             <div
                 v-if="preview && !pendingAttempt && !blocked && !submitting"
-                class="max-w-[850px] rounded-sm border border-slate-300 bg-white"
+                ref="confirmationPanel"
+                class="cash-out-review max-w-[850px] rounded-sm border border-slate-300 bg-white"
             >
                 <div class="border-b border-slate-200 px-6 py-4">
-                    <h2 class="text-sm font-semibold text-slate-900">
+                    <h2 ref="confirmationHeading" tabindex="-1" class="text-sm font-semibold text-slate-900">
                         Confirm Cash Out
                     </h2>
 
@@ -329,11 +315,11 @@
                     <div>
                         <p class="text-xs text-slate-500">Physical Account (Debit Source)</p>
                         <p class="mt-1 text-sm font-medium text-slate-800">
-                            {{ selectedAccount?.name || preview.accountId }}
+                            {{ selectedAccount ? `${selectedAccount.code} — ${selectedAccount.name}` : preview.accountId }}
                         </p>
                     </div>
 
-                    <div>
+                    <div class="cash-out-review-amount">
                         <p class="text-xs text-slate-500">Amount</p>
                         <p class="mt-1 text-lg font-semibold text-slate-900">
                             {{ formatRupiah(preview.amount) }}
@@ -354,7 +340,7 @@
                         </p>
                     </div>
 
-                    <div class="sm:col-span-2">
+                    <div v-if="preview.description" class="sm:col-span-2">
                         <p class="text-xs text-slate-500">Description</p>
                         <p class="mt-1 whitespace-pre-wrap text-sm text-slate-800">
                             {{ preview.description || '—' }}
@@ -395,11 +381,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { LoaderCircle } from 'lucide-vue-next';
 import { USER_ROLE } from '@zhr-finance/contracts';
 import AppSelect from '../components/ui/AppSelect.vue';
+import AppRupiahInput from '../components/ui/AppRupiahInput.vue';
+import AppDateTimePicker from '../components/ui/AppDateTimePicker.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { ApiError } from '../services/api.js';
 import { CashOutValidationError, postCashOut } from '../services/cash-out.js';
@@ -429,6 +417,7 @@ const accounts = ref([]), allocations = ref([]);
 const loadingAccounts = ref(false), loadingAllocations = ref(false);
 const accountError = ref(''), allocationError = ref(''), errorMessage = ref('');
 const preview = ref(null);
+const confirmationPanel = ref(null), confirmationHeading = ref(null);
 const pendingAttempt = computed(() => recovery.state.pending);
 const pendingDateWib = computed(() => {
     const timestamp = pendingAttempt.value?.transactionAt;
@@ -444,11 +433,9 @@ const formLocked = computed(() => blocked.value || submitting.value || preview.v
 const selectedAccount = computed(() => accounts.value.find(account => account.id === form.accountId));
 const selectedAllocation = computed(() => allocations.value.find(allocation => allocation.id === form.allocationId));
 const accountOptions = computed(() => [
-    { value: '', label: loadingAccounts.value ? 'Loading accounts...' : 'Select Physical Account' },
     ...accounts.value.map(account => ({ value: account.id, label: `${account.code} — ${account.name} (${account.type})` }))
 ]);
 const allocationOptions = computed(() => [
-    { value: '', label: loadingAllocations.value ? 'Loading allocations...' : 'Select Allocation LEAF' },
     ...allocations.value.map(allocation => ({ value: allocation.id, label: allocationPathLabel(allocation) }))
 ]);
 
@@ -491,11 +478,21 @@ function reviewPosting() {
     if (!canPost.value || formLocked.value || loadingAccounts.value || loadingAllocations.value || accountError.value || allocationError.value) return;
     errorMessage.value = '';
     for (const key of Object.keys(fieldErrors)) fieldErrors[key] = '';
-    try { preview.value = buildCashOutReview(form, accounts.value, allocations.value); }
+    try { preview.value = buildCashOutReview(form, accounts.value, allocations.value); void scrollToConfirmation(preview.value); }
     catch (error) {
         if (error instanceof CashOutValidationError && Object.hasOwn(fieldErrors, error.field)) fieldErrors[error.field] = error.message;
         else errorMessage.value = 'Gagal memvalidasi Cash Out.';
     }
+}
+
+async function scrollToConfirmation(review) {
+    await nextTick();
+    if (preview.value !== review || pendingAttempt.value || submitting.value || blocked.value) return;
+    const panel = confirmationPanel.value;
+    if (!panel) return;
+    const reducedMotion = panel.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    panel.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    confirmationHeading.value?.focus?.({ preventScroll: true });
 }
 
 async function sendAttempt() {
@@ -542,3 +539,49 @@ onMounted(() => {
     }
 });
 </script>
+
+<style scoped>
+.cash-out-review { scroll-margin-top: calc(var(--navbar-height) + var(--space-4)); }
+.cash-out-pilot { width: 100%; max-width: 1100px; min-width: 0; margin-inline: auto; }
+/* Desktop presentation only; the posting/recovery state machine is unchanged. */
+@media (min-width: 768px) {
+    .cash-out-pilot { --app-select-radius: 5px; --app-select-option-padding: 8px; --app-select-label-gap: 6px; --app-select-menu-shadow: 0 4px 12px #0f172a0d; min-width: 0; }
+    .cash-out-pilot h1 { font-size: var(--page-title-size); }
+    .cash-out-pilot > div { border-radius: 8px; }
+    .cash-out-panel, .cash-out-review { width: 100%; max-width: none; }
+    .cash-out-panel > div:first-child, .cash-out-review > div:first-child { padding: var(--space-4) var(--space-5); }
+    .cash-out-panel form { padding: var(--space-5); }
+    .cash-out-panel form > :not(:last-child) { margin-block-end: 0; }
+    .cash-out-panel form > * + * { margin-block-start: var(--space-4); }
+    .cash-out-empty-account :deep(.app-select-trigger:not(:disabled) .app-select-value) { color: var(--color-text-muted); font-size: var(--secondary-size); font-weight: 400; }
+    .cash-out-pilot label { margin-bottom: 6px; }
+    .cash-out-pilot :is(input, textarea, button), .cash-out-pilot :deep(a) { border-radius: 5px; }
+    .cash-out-pilot input { height: var(--control-height); }
+    .cash-out-pilot textarea { min-height: 80px; }
+    .cash-out-pilot :is(input, textarea) { border-width: 1px; box-shadow: none; }
+    .cash-out-pilot :is(input, textarea)::placeholder { color: var(--color-text-muted); font-size: var(--secondary-size); font-weight: 400; }
+    .cash-out-pilot :is(input, textarea):focus:not(:disabled), .cash-out-pilot :deep(.app-select-trigger:focus:not(:disabled)) { border: 2px solid var(--color-primary); outline: none; box-shadow: none; padding-inline: calc(var(--space-3) - 1px); }
+    .cash-out-pilot textarea:focus:not(:disabled) { padding-block: calc(var(--space-2) - 1px); }
+    .cash-out-pilot :is(input, textarea)[aria-invalid="true"] { border-color: var(--color-danger); }
+    .cash-out-pilot button { min-height: 36px; }
+    .cash-out-pilot button.h-10 { height: var(--control-height); }
+    .cash-out-pilot :is(button, a):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .cash-out-pilot button:disabled { opacity: .5; }
+    .cash-out-pilot #cash-out-amount { font-variant-numeric: tabular-nums; font-weight: 500; }
+    .cash-out-panel .cash-out-debit-info { border-radius: 5px; border: 0; border-left: 2px solid var(--color-control-border); padding: var(--space-3) var(--space-4); }
+    .cash-out-review > .grid { padding: var(--space-5); gap: var(--space-4) var(--space-6); }
+    .cash-out-review > .grid > div { min-width: 0; overflow-wrap: anywhere; }
+    .cash-out-review-amount > p:last-child { font-size: var(--kpi-size); font-variant-numeric: tabular-nums; line-height: 1.3; }
+    .cash-out-review > div:last-child { padding: var(--space-4) var(--space-5); gap: var(--space-2); }
+    .cash-out-pilot [role="alert"] { line-height: 1.6; }
+}
+@media (min-width: 1024px) {
+    .cash-out-panel form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); align-items: start; }
+    .cash-out-panel form > * { min-width: 0; margin-block: 0; }
+    .cash-out-panel form > * + * { margin-block-start: 0; }
+    .cash-out-panel .cash-out-description, .cash-out-panel .cash-out-debit-info, .cash-out-panel .cash-out-form-actions { grid-column: 1 / -1; }
+    .cash-out-panel .cash-out-form-actions { padding-top: var(--space-4); }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) { .cash-out-pilot .animate-spin { animation: none; } }
+
+</style>
