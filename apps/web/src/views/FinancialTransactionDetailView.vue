@@ -1,6 +1,6 @@
 
 <template>
-    <section class="space-y-5">
+    <section class="detail-pilot space-y-5">
         <div>
             <RouterLink
                 :to="{ name: 'financial-transactions' }"
@@ -45,7 +45,7 @@
             v-if="loading"
             role="status"
             aria-live="polite"
-            class="flex items-center justify-center gap-2 rounded-sm border border-slate-200 bg-white px-5 py-20 text-sm text-slate-500"
+            class="flex items-center justify-center gap-2 rounded-sm border border-slate-200 bg-white px-5 py-10 text-sm text-slate-500"
         >
             <LoaderCircle
                 :size="18"
@@ -87,8 +87,8 @@
 
         <template v-else-if="transaction && ledger">
             <!-- Transaction overview -->
-            <div class="rounded-sm border border-slate-200 bg-white">
-                <div class="border-b border-slate-200 px-5 py-4">
+            <div class="detail-summary rounded-sm border border-slate-200 bg-white">
+                <div class="border-b border-slate-200 px-4 py-3">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Transaction Information
                     </h2>
@@ -97,7 +97,7 @@
                     </p>
                 </div>
 
-                <div class="grid gap-x-8 gap-y-5 p-5 md:grid-cols-2 xl:grid-cols-3">
+                <div class="detail-summary-grid grid gap-x-6 gap-y-4 p-5 md:grid-cols-2 xl:grid-cols-3">
                     <div class="min-w-0">
                         <div class="text-xs text-slate-500">
                             Transaction Number
@@ -125,7 +125,7 @@
 
                         <div class="mt-1">
                             <span
-                                class="inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
+                                class="detail-badge inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
                                 :class="
                                     transaction.status === 'POSTED'
                                         ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -142,7 +142,7 @@
                             Amount
                         </div>
 
-                        <div class="mt-1 text-xl font-semibold tabular-nums text-slate-900">
+                        <div class="detail-amount mt-1 text-xl font-semibold tabular-nums text-slate-900">
                             {{ formatRupiah(transaction.amount) }}
                         </div>
                     </div>
@@ -167,7 +167,7 @@
                         </div>
                     </div>
 
-                    <div class="min-w-0 md:col-span-2 xl:col-span-3">
+                    <div v-if="transaction.description" class="min-w-0 md:col-span-2 xl:col-span-3">
                         <div class="text-xs text-slate-500">
                             Description
                         </div>
@@ -180,18 +180,18 @@
             </div>
 
             <!-- Transaction references -->
-            <div class="rounded-sm border border-slate-200 bg-white">
-                <div class="border-b border-slate-200 px-5 py-4">
+            <div class="detail-references rounded-sm border border-slate-200 bg-white">
+                <div class="border-b border-slate-200 px-4 py-3">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Transaction References
                     </h2>
 
                     <p class="mt-1 text-xs text-slate-500">
-                        Referensi rekening, alokasi, atau kebijakan sesuai jenis transaksi.
+                        Referensi rekening, alokasi, atau kebijakan sesuai jenis transaksi. Nama rekening adalah metadata saat ini; ID historis tetap ditampilkan.
                     </p>
                 </div>
 
-                <div class="grid gap-x-8 gap-y-5 p-5 md:grid-cols-2">
+                <div class="detail-reference-grid grid gap-x-6 gap-y-4 p-5 md:grid-cols-2">
                     <div
                         v-for="field in referenceFields"
                         :key="field.label"
@@ -201,6 +201,7 @@
                             {{ field.label }}
                         </div>
 
+                        <p v-if="isAccountReference(field) && accountLabel(field.value)" class="mt-1 text-sm font-medium text-slate-800">{{ accountLabel(field.value) }}</p>
                         <div class="mt-1 break-all font-mono text-xs font-medium text-slate-800">
                             {{ field.value ?? '—' }}
                         </div>
@@ -219,8 +220,8 @@
             </div>
 
             <!-- Physical ledger -->
-            <div class="overflow-hidden rounded-sm border border-slate-200 bg-white">
-                <div class="border-b border-slate-200 px-5 py-4">
+            <div class="detail-ledger overflow-hidden rounded-sm border border-slate-200 bg-white">
+                <div class="border-b border-slate-200 px-4 py-3">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Physical Ledger
                     </h2>
@@ -230,18 +231,18 @@
                     </p>
                 </div>
 
-                <div class="overflow-x-auto">
-                    <table class="w-full min-w-[1050px] border-collapse text-left">
+                <div class="detail-ledger-scroll overflow-x-auto" tabindex="0" role="region" aria-label="Physical Ledger">
+                    <table class="w-full min-w-[960px] border-collapse text-left">
                         <thead class="bg-slate-50">
                             <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                                <th class="px-5 py-3">Entry</th>
-                                <th class="px-5 py-3">Account ID</th>
-                                <th class="px-5 py-3">Direction</th>
-                                <th class="px-5 py-3 text-right">Amount</th>
-                                <th class="px-5 py-3 text-right">Balance Before</th>
-                                <th class="px-5 py-3 text-right">Balance After</th>
-                                <th class="px-5 py-3 text-right">Sequence</th>
-                                <th class="px-5 py-3">Created At</th>
+                                <th scope="col" class="px-4 py-3">Entry</th>
+                                <th scope="col" class="px-4 py-3">Account ID</th>
+                                <th scope="col" class="px-4 py-3">Direction</th>
+                                <th scope="col" class="px-4 py-3 text-right">Amount</th>
+                                <th scope="col" class="px-4 py-3 text-right">Balance Before</th>
+                                <th scope="col" class="px-4 py-3 text-right">Balance After</th>
+                                <th scope="col" class="px-4 py-3 text-right">Sequence</th>
+                                <th scope="col" class="px-4 py-3">Created At</th>
                             </tr>
                         </thead>
 
@@ -260,17 +261,18 @@
                                 :key="entry.id"
                                 class="hover:bg-slate-50"
                             >
-                                <td class="px-5 py-4 text-xs text-slate-600">
+                                <td class="px-4 py-3 text-xs text-slate-600">
                                     {{ entry.entryNo }}
                                 </td>
 
-                                <td class="px-5 py-4 font-mono text-xs text-slate-700">
+                                <td class="px-4 py-3 font-mono text-xs text-slate-700">
+                                    <p v-if="accountLabel(entry.accountId)" class="mb-1 font-sans text-sm font-medium text-slate-800">{{ accountLabel(entry.accountId) }}</p>
                                     {{ entry.accountId }}
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-4 py-3">
                                     <span
-                                        class="inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
+                                        class="detail-badge inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
                                         :class="
                                             entry.direction === 'IN'
                                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -281,23 +283,23 @@
                                     </span>
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs font-medium tabular-nums">
+                                <td class="px-4 py-3 text-right text-xs font-medium tabular-nums">
                                     {{ formatRupiah(entry.amount) }}
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs tabular-nums text-slate-600">
+                                <td class="px-4 py-3 text-right text-xs tabular-nums text-slate-600">
                                     {{ formatRupiah(entry.balanceBefore) }}
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs font-semibold tabular-nums text-slate-800">
+                                <td class="px-4 py-3 text-right text-xs font-semibold tabular-nums text-slate-800">
                                     {{ formatRupiah(entry.balanceAfter) }}
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs text-slate-600">
+                                <td class="px-4 py-3 text-right text-xs text-slate-600">
                                     {{ entry.sequence }}
                                 </td>
 
-                                <td class="whitespace-nowrap px-5 py-4 text-xs text-slate-600">
+                                <td class="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
                                     {{ formatWibDateTime(entry.createdAt) }}
                                 </td>
                             </tr>
@@ -307,8 +309,8 @@
             </div>
 
             <!-- Allocation ledger -->
-            <div class="overflow-hidden rounded-sm border border-slate-200 bg-white">
-                <div class="border-b border-slate-200 px-5 py-4">
+            <div class="detail-ledger overflow-hidden rounded-sm border border-slate-200 bg-white">
+                <div class="border-b border-slate-200 px-4 py-3">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Allocation Ledger
                     </h2>
@@ -318,47 +320,39 @@
                     </p>
                 </div>
 
-                <div class="overflow-x-auto">
-                    <table class="w-full min-w-[1050px] border-collapse text-left">
+                <p v-if="ledger.allocationLedger.length === 0" role="status" class="detail-empty px-5 py-4 text-sm text-slate-600">{{ transaction.type === 'BOOK_TRANSFER' ? 'Book Transfer tidak memengaruhi Allocation Ledger.' : 'Tidak ada pergerakan Allocation Ledger.' }}</p>
+                <div v-else class="detail-ledger-scroll overflow-x-auto" tabindex="0" role="region" aria-label="Allocation Ledger">
+                    <table class="w-full min-w-[960px] border-collapse text-left">
                         <thead class="bg-slate-50">
                             <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                                <th class="px-5 py-3">Entry</th>
-                                <th class="px-5 py-3">Allocation LEAF ID</th>
-                                <th class="px-5 py-3">Direction</th>
-                                <th class="px-5 py-3 text-right">Amount</th>
-                                <th class="px-5 py-3 text-right">Balance Before</th>
-                                <th class="px-5 py-3 text-right">Balance After</th>
-                                <th class="px-5 py-3 text-right">Sequence</th>
-                                <th class="px-5 py-3">Created At</th>
+                                <th scope="col" class="px-4 py-3">Entry</th>
+                                <th scope="col" class="px-4 py-3">Allocation LEAF ID</th>
+                                <th scope="col" class="px-4 py-3">Direction</th>
+                                <th scope="col" class="px-4 py-3 text-right">Amount</th>
+                                <th scope="col" class="px-4 py-3 text-right">Balance Before</th>
+                                <th scope="col" class="px-4 py-3 text-right">Balance After</th>
+                                <th scope="col" class="px-4 py-3 text-right">Sequence</th>
+                                <th scope="col" class="px-4 py-3">Created At</th>
                             </tr>
                         </thead>
 
                         <tbody class="divide-y divide-slate-100">
-                            <tr v-if="ledger.allocationLedger.length === 0">
-                                <td
-                                    colspan="8"
-                                    class="px-5 py-10 text-center text-sm text-slate-500"
-                                >
-                                    Tidak ada pergerakan Allocation Ledger.
-                                </td>
-                            </tr>
-
                             <tr
                                 v-for="entry in ledger.allocationLedger"
                                 :key="entry.id"
                                 class="hover:bg-slate-50"
                             >
-                                <td class="px-5 py-4 text-xs text-slate-600">
+                                <td class="px-4 py-3 text-xs text-slate-600">
                                     {{ entry.entryNo }}
                                 </td>
 
-                                <td class="px-5 py-4 font-mono text-xs text-slate-700">
+                                <td class="px-4 py-3 font-mono text-xs text-slate-700">
                                     {{ entry.allocationId }}
                                 </td>
 
-                                <td class="px-5 py-4">
+                                <td class="px-4 py-3">
                                     <span
-                                        class="inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
+                                        class="detail-badge inline-flex rounded-sm border px-2 py-1 text-[11px] font-medium"
                                         :class="
                                             entry.direction === 'IN'
                                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -369,23 +363,23 @@
                                     </span>
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs font-medium tabular-nums">
+                                <td class="px-4 py-3 text-right text-xs font-medium tabular-nums">
                                     {{ formatRupiah(entry.amount) }}
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs tabular-nums text-slate-600">
+                                <td class="px-4 py-3 text-right text-xs tabular-nums text-slate-600">
                                     {{ formatRupiah(entry.balanceBefore) }}
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs font-semibold tabular-nums text-slate-800">
+                                <td class="px-4 py-3 text-right text-xs font-semibold tabular-nums text-slate-800">
                                     {{ formatRupiah(entry.balanceAfter) }}
                                 </td>
 
-                                <td class="px-5 py-4 text-right text-xs text-slate-600">
+                                <td class="px-4 py-3 text-right text-xs text-slate-600">
                                     {{ entry.sequence }}
                                 </td>
 
-                                <td class="whitespace-nowrap px-5 py-4 text-xs text-slate-600">
+                                <td class="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
                                     {{ formatWibDateTime(entry.createdAt) }}
                                 </td>
                             </tr>
@@ -421,7 +415,8 @@ import {
 } from '../stores/auth.js';
 
 import {
-    ApiError
+    ApiError,
+    apiRequest
 } from '../services/api.js';
 
 import {
@@ -448,6 +443,29 @@ const auth = useAuthStore();
 
 const transaction = ref(null);
 const ledger = ref(null);
+const accountMetadata = ref({});
+const isAccountReference = field => ['Physical Account ID', 'Source Account ID', 'Destination Account ID'].includes(field.label);
+const accountLabel = id => accountMetadata.value[id] ? `${accountMetadata.value[id].code} — ${accountMetadata.value[id].name}` : '';
+async function resolveAccounts(detail, ledgerResult, isCurrent) {
+    if (!auth.isAuthenticated || !['ADMIN', 'FINANCE', 'VIEWER'].includes(auth.user?.role)) return {};
+    const epoch = auth.sessionEpoch;
+    const identity = auth.user?.id;
+    const sameSession = () => isCurrent() && auth.isAuthenticated && auth.sessionEpoch === epoch && auth.user?.id === identity;
+    const ids = [...new Set([...transactionReferenceFields(detail).filter(isAccountReference).map(field => field.value), ...ledgerResult.physicalLedger.map(entry => entry.accountId)])].filter(id => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id));
+    const resolved = await Promise.all(ids.map(async id => {
+        try {
+            const response = await apiRequest(`/api/v1/accounts/${encodeURIComponent(id)}`);
+            if (!sameSession()) return null;
+            const account = response?.account;
+            if (account?.id !== id || typeof account.code !== 'string' || !account.code.trim() || typeof account.name !== 'string' || !account.name.trim()) return null;
+            return [id, { code: account.code, name: account.name }];
+        } catch (error) {
+            if (sameSession() && error instanceof ApiError && error.status === 401) throw error;
+            return null;
+        }
+    }));
+    return sameSession() ? Object.fromEntries(resolved.filter(Boolean)) : {};
+}
 
 const loading = ref(false);
 const errorMessage = ref('');
@@ -480,6 +498,7 @@ watch(
 
         transaction.value = null;
         ledger.value = null;
+        accountMetadata.value = {};
 
         try {
             const transactionId = route.params.id;
@@ -498,6 +517,9 @@ watch(
                 return;
             }
 
+            const metadata = await resolveAccounts(detail, ledgerResult, () => current);
+            if (!current) return;
+            accountMetadata.value = metadata;
             transaction.value = detail;
             ledger.value = ledgerResult;
         } catch (error) {
@@ -559,3 +581,28 @@ watch(
     }
 );
 </script>
+
+<style scoped>
+.detail-pilot { min-width: 0; color: var(--color-text-primary); }
+.detail-pilot h1 { font-size: var(--page-title-size); }
+.detail-pilot > div, .detail-summary, .detail-references, .detail-ledger { border-radius: 8px; }
+.detail-pilot button { min-height: 36px; border-radius: 5px; }
+.detail-pilot :is(button, a, [tabindex]):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.detail-pilot button:disabled { opacity: .5; }
+.detail-summary-grid > div { min-width: 0; }
+.detail-summary-grid > div > div:first-child, .detail-reference-grid > div > div:first-child { font-size: var(--label-size); color: var(--color-text-muted); }
+.detail-summary-grid > div > div:last-child, .detail-reference-grid > div > div:last-child { overflow-wrap: anywhere; }
+.detail-pilot .detail-amount { font-size: var(--kpi-size); line-height: 1.3; letter-spacing: -.02em; }
+.detail-pilot .detail-badge { border-radius: 4px; padding-block: 3px; font-size: var(--label-size); font-weight: 600; white-space: nowrap; }
+.detail-summary .detail-badge { padding-inline: 10px; }
+.detail-reference-grid > div { padding-left: var(--space-3); border-left: 2px solid var(--color-border); }
+.detail-reference-grid > div:last-child { padding-top: var(--space-2); }
+.detail-ledger th { font-size: var(--label-size); font-weight: 500; text-transform: none; letter-spacing: normal; color: var(--color-text-secondary); }
+.detail-ledger td, .detail-ledger th { padding-inline: var(--space-3); }
+.detail-ledger td { vertical-align: middle; font-variant-numeric: tabular-nums; }
+.detail-ledger td:nth-child(2) { max-width: 200px; overflow-wrap: anywhere; }
+.detail-ledger td:nth-child(4), .detail-ledger td:nth-child(5), .detail-ledger td:nth-child(6), .detail-ledger td:nth-child(7) { text-align: right; white-space: nowrap; }
+.detail-ledger td:last-child { white-space: normal; min-width: 125px; line-height: 1.6; }
+.detail-ledger-scroll { scrollbar-width: thin; }
+@media (prefers-reduced-motion: reduce) { .detail-pilot .animate-spin { animation: none; } }
+</style>
