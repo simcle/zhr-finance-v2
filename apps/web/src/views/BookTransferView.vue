@@ -1,6 +1,6 @@
 
 <template>
-    <section class="space-y-5">
+    <section class="book-transfer-pilot space-y-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
                 <h1 class="text-[22px] font-semibold tracking-tight text-slate-900">
@@ -100,7 +100,7 @@
                 {{ errorMessage }}
             </div>
 
-            <div v-if="!pendingAttempt && !blocked && !recovery.state.confirmedId" class="max-w-[850px] rounded-sm border border-slate-200 bg-white">
+            <div v-if="!pendingAttempt && !blocked && !recovery.state.confirmedId" class="book-transfer-panel max-w-[850px] rounded-sm border border-slate-200 bg-white">
                 <div class="border-b border-slate-200 px-6 py-5">
                     <h2 class="text-sm font-semibold text-slate-800">
                         Book Transfer Information
@@ -117,7 +117,7 @@
                 >
                     <div>
                         <AppSelect v-model="form.sourceAccountId" label="Physical Account Sumber *"
-                            :options="accountOptions" :disabled="formLocked || loadingAccounts" />
+                            :options="accountOptions" :placeholder="loadingAccounts ? 'Loading accounts...' : 'Select Physical Account'" :disabled="formLocked || loadingAccounts" />
                         <p v-if="fieldErrors.sourceAccountId" role="alert" class="mt-2 text-xs text-red-600">{{ fieldErrors.sourceAccountId }}</p>
                     </div>
 
@@ -125,7 +125,7 @@
                         <AppSelect
                             v-model="form.destinationAccountId"
                             label="Physical Account Tujuan *"
-                            :options="accountOptions"
+                            :options="accountOptions" :placeholder="loadingAccounts ? 'Loading accounts...' : 'Select Physical Account'"
                             :disabled="formLocked || loadingAccounts"
                         />
                         <p v-if="fieldErrors.destinationAccountId" role="alert" class="mt-2 text-xs text-red-600">
@@ -143,15 +143,6 @@
                         <p v-if="accountError" role="alert" class="mt-2 text-xs text-red-600">{{ accountError }}</p>
                     </div>
 
-                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4 text-sm" aria-label="Saldo Physical Account">
-                        <p>Saldo tersedia sumber: <strong>{{ sourceBalance === undefined ? 'Tidak tersedia' : formatRupiah(sourceBalance) }}</strong></p>
-                        <p>Saldo terkini tujuan: <strong>{{ destinationBalance === undefined ? 'Tidak tersedia' : formatRupiah(destinationBalance) }}</strong></p>
-                        <p v-if="balanceSnapshot" class="mt-2 text-xs text-slate-500">Snapshot dibaca: {{ utcToWibLocal(balanceSnapshot.snapshotAt).replace('T', ' ') }} WIB.</p>
-                        <p v-if="balanceLoading" role="status" class="mt-2 text-xs text-slate-500">Memuat snapshot saldo...</p>
-                        <p v-if="balanceError" class="mt-2 text-xs text-amber-800">{{ balanceError }}</p>
-                        <p v-if="balanceGuidance" class="mt-2 text-xs text-amber-800">{{ balanceGuidance }}</p>
-                        <p class="mt-2 text-xs text-slate-500">Snapshot, bukan reservasi dana. Saldo disegarkan sebelum review; backend memvalidasi ulang saat posting.</p>
-                    </div>
                     <div>
                         <label
                             for="book-transfer-amount"
@@ -160,7 +151,7 @@
                             Amount (IDR) *
                         </label>
 
-                        <input
+                        <AppRupiahInput
                             id="book-transfer-amount"
                             v-model="form.amount"
                             type="text"
@@ -173,7 +164,7 @@
                         />
 
                         <p class="mt-1 text-xs text-slate-500">
-                            Gunakan angka bulat tanpa titik, koma, atau simbol Rp.
+                            Masukkan nominal dalam Rupiah, contoh 10.000. Tanpa desimal.
                         </p>
 
                         <p
@@ -185,7 +176,16 @@
                         </p>
                     </div>
 
-                    <div class="rounded-sm border border-slate-200 bg-slate-50 p-4">
+                    <div class="book-transfer-balances rounded-sm border border-slate-200 bg-slate-50 p-4 text-sm" aria-label="Saldo Physical Account">
+                        <p>Saldo tersedia sumber: <strong>{{ sourceBalance === undefined ? 'Tidak tersedia' : formatRupiah(sourceBalance) }}</strong></p>
+                        <p>Saldo terkini tujuan: <strong>{{ destinationBalance === undefined ? 'Tidak tersedia' : formatRupiah(destinationBalance) }}</strong></p>
+                        <p v-if="balanceSnapshot" class="mt-2 text-xs text-slate-500">Snapshot dibaca: {{ utcToWibLocal(balanceSnapshot.snapshotAt).replace('T', ' ') }} WIB.</p>
+                        <p v-if="balanceLoading" role="status" class="mt-2 text-xs text-slate-500">Memuat snapshot saldo...</p>
+                        <p v-if="balanceError" class="mt-2 text-xs text-amber-800">{{ balanceError }}</p>
+                        <p v-if="balanceGuidance" class="mt-2 text-xs text-amber-800">{{ balanceGuidance }}</p>
+                        <p class="mt-2 text-xs text-slate-500">Snapshot, bukan reservasi dana. Saldo disegarkan sebelum review; backend memvalidasi ulang saat posting.</p>
+                    </div>
+                    <div class="book-transfer-debit-info rounded-sm border border-slate-200 bg-slate-50 p-4">
                         <div class="text-xs font-semibold text-slate-700">
                             Pemindahan internal
                         </div>
@@ -199,7 +199,7 @@
 
                     <div
                         v-if="!preview"
-                        class="flex justify-end border-t border-slate-200 pt-5"
+                        class="book-transfer-form-actions flex justify-end border-t border-slate-200 pt-5"
                     >
                         <button
                             type="submit"
@@ -217,10 +217,11 @@
 
             <div
                 v-if="preview && !pendingAttempt && !blocked && !submitting"
-                class="max-w-[850px] rounded-sm border border-slate-300 bg-white"
+                ref="confirmationPanel"
+                class="book-transfer-review max-w-[850px] rounded-sm border border-slate-300 bg-white"
             >
                 <div class="border-b border-slate-200 px-6 py-4">
-                    <h2 class="text-sm font-semibold text-slate-900">
+                    <h2 ref="confirmationHeading" tabindex="-1" class="text-sm font-semibold text-slate-900">
                         Confirm Book Transfer
                     </h2>
 
@@ -238,18 +239,19 @@
                     </div>
 
                     <div>
+                        <p class="text-xs text-slate-500">Physical Account Tujuan</p>
+                        <p class="mt-1 text-sm font-medium text-slate-800">
+                            {{ selectedDestination ? `${selectedDestination.code} — ${selectedDestination.name}` : preview.destinationAccountId }}
+                        </p>
+                    </div>
+
+                    <div class="book-transfer-review-amount">
                         <p class="text-xs text-slate-500">Amount</p>
                         <p class="mt-1 text-lg font-semibold text-slate-900">
                             {{ formatRupiah(preview.amount) }}
                         </p>
                     </div>
 
-                    <div>
-                        <p class="text-xs text-slate-500">Physical Account Tujuan</p>
-                        <p class="mt-1 text-sm font-medium text-slate-800">
-                            {{ selectedDestination ? `${selectedDestination.code} — ${selectedDestination.name}` : preview.destinationAccountId }}
-                        </p>
-                    </div>
 
                 </div>
 
@@ -293,11 +295,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { LoaderCircle } from 'lucide-vue-next';
 import { USER_ROLE } from '@zhr-finance/contracts';
 import AppSelect from '../components/ui/AppSelect.vue';
+import AppRupiahInput from '../components/ui/AppRupiahInput.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { ApiError } from '../services/api.js';
 import { BookTransferValidationError, postBookTransfer } from '../services/book-transfer.js';
@@ -330,6 +333,7 @@ const accounts = ref([]);
 const loadingAccounts = ref(false);
 const accountError = ref(''), errorMessage = ref('');
 const preview = ref(null);
+const confirmationPanel = ref(null), confirmationHeading = ref(null);
 const catalogRequiresRefresh = ref(false);
 const balanceSnapshot = ref(null), balanceLoading = ref(false), balanceError = ref('');
 const reviewing = ref(false), reviewEstimate = ref(null);
@@ -346,7 +350,6 @@ const formLocked = computed(() => reviewing.value || blocked.value || !!recovery
 const selectedSource = computed(() => accounts.value.find(node => node.id === form.sourceAccountId));
 const selectedDestination = computed(() => accounts.value.find(node => node.id === form.destinationAccountId));
 const accountOptions = computed(() => [
-    { value: '', label: loadingAccounts.value ? 'Loading accounts...' : 'Select Physical Account' },
     ...accounts.value.map(account => ({ value: account.id, label: `${account.code} — ${account.name} (${account.type})` }))
 ]);
 
@@ -426,7 +429,18 @@ async function reviewPosting() {
         if (estimate?.error) { fieldErrors.amount = estimate.error; return; }
         reviewEstimate.value = estimate;
         preview.value = draft;
+        void scrollToConfirmation(preview.value);
     } finally { reviewing.value = false; }
+}
+
+async function scrollToConfirmation(review) {
+    await nextTick();
+    if (preview.value !== review || pendingAttempt.value || submitting.value || blocked.value) return;
+    const panel = confirmationPanel.value;
+    if (!panel) return;
+    const reducedMotion = panel.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    panel.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    confirmationHeading.value?.focus?.({ preventScroll: true });
 }
 
 async function sendAttempt() {
@@ -473,3 +487,54 @@ onMounted(() => {
     }
 });
 </script>
+
+<style scoped>
+.book-transfer-review { scroll-margin-top: calc(var(--navbar-height) + var(--space-4)); }
+.book-transfer-pilot { width: 100%; max-width: 1100px; min-width: 0; margin-inline: auto; }
+/* Desktop presentation only; the posting/recovery state machine is unchanged. */
+@media (min-width: 768px) {
+    .book-transfer-pilot { --app-select-radius: 5px; --app-select-option-padding: 8px; --app-select-label-gap: 6px; --app-select-menu-shadow: 0 4px 12px #0f172a0d; min-width: 0; }
+    .book-transfer-pilot h1 { font-size: var(--page-title-size); }
+    .book-transfer-pilot > div { border-radius: 8px; }
+    .book-transfer-panel, .book-transfer-review { width: 100%; max-width: none; }
+    .book-transfer-panel > div:first-child, .book-transfer-review > div:first-child { padding: var(--space-4) var(--space-5); }
+    .book-transfer-panel form { padding: var(--space-5); }
+    .book-transfer-panel form > :not(:last-child) { margin-block-end: 0; }
+    .book-transfer-panel form > * + * { margin-block-start: var(--space-4); }
+    .book-transfer-pilot label { margin-bottom: 6px; }
+    .book-transfer-pilot :is(input, button), .book-transfer-pilot :deep(a) { border-radius: 5px; }
+    .book-transfer-pilot input { height: var(--control-height); }
+    .book-transfer-pilot input { border-width: 1px; box-shadow: none; }
+    .book-transfer-pilot input::placeholder { color: var(--color-text-muted); font-size: var(--secondary-size); font-weight: 400; }
+    .book-transfer-pilot input:focus:not(:disabled), .book-transfer-pilot :deep(.app-select-trigger:focus:not(:disabled)) { border: 2px solid var(--color-primary); outline: none; box-shadow: none; padding-inline: calc(var(--space-3) - 1px); }
+    .book-transfer-pilot input[aria-invalid="true"] { border-color: var(--color-danger); }
+    .book-transfer-pilot button { min-height: 36px; }
+    .book-transfer-pilot button.h-10 { height: var(--control-height); }
+    .book-transfer-pilot :is(button, a):focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .book-transfer-pilot button:disabled { opacity: .5; }
+    .book-transfer-pilot #book-transfer-amount { font-variant-numeric: tabular-nums; font-weight: 500; }
+    .book-transfer-panel .book-transfer-debit-info { border-radius: 5px; border: 0; border-left: 2px solid var(--color-control-border); padding: var(--space-3) var(--space-4); }
+    .book-transfer-review > .grid { padding: var(--space-5); gap: var(--space-4) var(--space-6); }
+    .book-transfer-review > .grid > div { min-width: 0; overflow-wrap: anywhere; }
+    .book-transfer-review-amount > p:last-child { font-size: var(--kpi-size); font-variant-numeric: tabular-nums; line-height: 1.3; }
+    .book-transfer-review > div:last-child { padding: var(--space-4) var(--space-5); gap: var(--space-2); }
+    .book-transfer-pilot [role="alert"] { line-height: 1.6; }
+}
+@media (min-width: 1024px) {
+    .book-transfer-panel form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-6); align-items: start; }
+    .book-transfer-panel form > * { min-width: 0; margin-block: 0; }
+    .book-transfer-panel form > * + * { margin-block-start: 0; }
+    .book-transfer-panel .book-transfer-balances, .book-transfer-panel .book-transfer-debit-info, .book-transfer-panel .book-transfer-form-actions { grid-column: 1 / -1; }
+    .book-transfer-panel .book-transfer-form-actions { padding-top: var(--space-4); }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) { .book-transfer-pilot .animate-spin { animation: none; } }
+
+
+@media (min-width: 768px) {
+    .book-transfer-balances { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--space-2) var(--space-5); }
+    .book-transfer-balances > p:nth-child(-n+2) { min-width: 0; padding-left: var(--space-3); border-left: 2px solid var(--color-control-border); }
+    .book-transfer-balances > p:nth-child(n+3) { grid-column: 1 / -1; margin-top: 0; }
+    .book-transfer-review dl[aria-label="Estimasi saldo"] { margin-inline: var(--space-5); padding: var(--space-3); background: var(--color-canvas); border-radius: 5px; }
+    .book-transfer-review dl[aria-label="Estimasi saldo"] dd { margin-top: var(--space-1); font-variant-numeric: tabular-nums; }
+}
+</style>

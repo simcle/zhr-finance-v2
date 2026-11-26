@@ -12,6 +12,7 @@ import { createBookTransferRecovery } from '../src/services/book-transfer-recove
 import { buildBookTransferReview } from '../src/utils/book-transfer-review.js';
 
 import { utcToWibLocal } from '../src/utils/cash-in-wib.js';
+import { formatRupiahInput } from '../src/utils/rupiah-input.js';
 import { formatRupiah } from '../src/utils/money.js';
 
 // Compile the actual SFC script and template. A small Vue host renderer replaces
@@ -47,7 +48,7 @@ after(() => {
 });
 
 function hostNode(type, text = '') {
-    return { type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
+    return { scrollCalls: [], focusCalls: [], scrollIntoView(options) { this.scrollCalls.push(options); }, focus(options) { this.focusCalls.push(options); }, type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
         getRootNode() { let root = this; while (root.parent) root = root.parent; return root; },
         addEventListener(name, callback) { this.listeners[name] = callback; },
         removeEventListener(name) { delete this.listeners[name]; } };
@@ -84,14 +85,15 @@ async function harness(options = {}) {
         if (options.navigation === 'throw') throw new Error('Navigation failed');
         if (options.navigation === 'failure') return { type: 4 };
     } };
-    const selector = Vue.defineComponent({ props: ['modelValue', 'options', 'disabled', 'label'], setup: props => () =>
+    const selector = Vue.defineComponent({ props: ['modelValue', 'options', 'disabled', 'label', 'placeholder'], setup: props => () =>
         Vue.h('div', { 'data-selector': props.label, 'data-disabled': props.disabled },
-            props.options.find(option => option.value === props.modelValue)?.label ?? 'Select option') });
+            props.options.find(option => option.value === props.modelValue)?.label ?? props.placeholder) });
     const imports = {
         vue: Vue,
         'vue-router': { RouterLink: { props: ['to'], setup: (_props, { slots }) => () => Vue.h('a', {}, slots.default?.()) }, useRouter: () => router, useRoute: () => ({ fullPath: '/book-transfer' }) },
         'lucide-vue-next': { LoaderCircle: () => Vue.h('span') }, '@zhr-finance/contracts': { USER_ROLE },
-        '../components/ui/AppSelect.vue': { default: selector }, '../stores/auth.js': { useAuthStore: () => auth },
+        '../components/ui/AppSelect.vue': { default: selector },
+        '../components/ui/AppRupiahInput.vue': { default: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'], setup: (props, { emit }) => () => Vue.h('input', { value: formatRupiahInput(props.modelValue), disabled: props.disabled, onRawInput: value => emit('update:modelValue', value) }) } }, '../stores/auth.js': { useAuthStore: () => auth },
         '../services/api.js': { ApiError },
         '../services/book-transfer.js': { BookTransferValidationError, postBookTransfer: async payload => {
             calls.posts.push(structuredClone(payload));
@@ -173,7 +175,7 @@ test('E actual Edit button preserves every input and performs no storage/API ope
     await withView({}, async view => {
         view.fill(); const before = structuredClone(Vue.toRaw(view.state.form)); await view.review(); assert.ok(view.state.preview);
         await view.click('Edit'); assert.equal(view.state.preview, null); assert.deepEqual(Vue.toRaw(view.state.form), before);
-        assert.equal(find(view.root, node => node.props.id === 'book-transfer-amount').value, before.amount);
+        assert.equal(find(view.root, node => node.props.id === 'book-transfer-amount').props.value, formatRupiahInput(before.amount));
         assert.equal(view.calls.uuid, 0); assert.equal(view.calls.posts.length, 0); assert.equal(view.storageData.size, 0);
     });
 });
@@ -386,4 +388,60 @@ test('Destination account label is shown once in the form and retained in confir
   await view.review();assert.equal((view.text().match(/DST — Destination/g)||[]).length,2);
   assert.equal(view.state.preview.destinationAccountId,originalPayload().destinationAccountId);assert.equal(view.calls.posts.length,0);
  });
+});
+
+
+test('Enterprise form keeps placeholders separate and Rupiah display preserves four-field intent', async () => {
+    await withView({}, async view => {
+        assert.match(view.text(), /Select Physical Account/);
+        assert.ok(view.state.accountOptions.every(option => option.value !== ''));
+        const amount = find(view.root, node => node.props.id === 'book-transfer-amount');
+        amount.props.onRawInput('5000');
+        Object.assign(view.state.form, { sourceAccountId: originalPayload().sourceAccountId, destinationAccountId: originalPayload().destinationAccountId });
+        await flush();
+        assert.equal(amount.props.value, '5.000');
+        await view.review();
+        assert.deepEqual({ ...view.state.reviewEstimate }, { sourceBefore: 200000, sourceAfter: 195000, destinationBefore: 23000, destinationAfter: 28000 });
+        assert.match(view.text(), /SRC — Source/); assert.match(view.text(), /DST — Destination/);
+        assert.match(view.text(), /bukan reservasi/);
+        await view.click('Edit'); assert.equal(view.state.form.amount, '5000'); assert.equal(amount.props.value, '5.000');
+        await view.review(); await view.click('Confirm & Post Book Transfer');
+        assert.deepEqual(view.calls.posts, [{ ...originalPayload(), amount: 5000 }]);
+    });
+});
+
+test('Successful review scrolls once after render and Edit or account refresh never scrolls confirmation', async () => {
+    await withView({}, async view => {
+        assert.equal(view.state.confirmationPanel, null);
+        view.fill(); await flush(); assert.equal(view.state.confirmationPanel, null);
+        await view.review();
+        const panel = view.state.confirmationPanel;
+        assert.deepEqual(panel.scrollCalls, [{ behavior: 'smooth', block: 'start' }]);
+        assert.deepEqual(view.state.confirmationHeading.focusCalls, [{ preventScroll: true }]);
+        await view.state.reviewPosting(); assert.equal(panel.scrollCalls.length, 1);
+        const before = { ...view.state.form }; await view.click('Edit');
+        await view.state.loadAccounts(); await flush();
+        assert.deepEqual({ ...view.state.form }, before); assert.equal(panel.scrollCalls.length, 1);
+        assert.equal(view.calls.posts.length, 0);
+    });
+});
+
+test('Invalid same-account review does not render or scroll confirmation', async () => {
+    await withView({}, async view => {
+        view.fill(); view.state.form.destinationAccountId = view.state.form.sourceAccountId;
+        await view.review(); assert.equal(view.state.preview, null); assert.equal(view.state.confirmationPanel, null);
+        assert.ok(view.state.fieldErrors.destinationAccountId); assert.equal(view.calls.posts.length, 0);
+    });
+});
+
+test('Reduced motion uses auto scrolling and stale review cannot scroll', async () => {
+    await withView({}, async view => {
+        view.fill(); await view.review();
+        const panel = view.state.confirmationPanel; panel.scrollCalls = [];
+        panel.ownerDocument = { defaultView: { matchMedia: () => ({ matches: true }) } };
+        await view.state.scrollToConfirmation(view.state.preview);
+        assert.deepEqual(panel.scrollCalls, [{ behavior: 'auto', block: 'start' }]);
+        const previous = view.state.preview; await view.click('Edit'); panel.scrollCalls = [];
+        await view.state.scrollToConfirmation(previous); assert.deepEqual(panel.scrollCalls, []);
+    });
 });
