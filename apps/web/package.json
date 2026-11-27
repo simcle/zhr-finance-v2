@@ -5,13 +5,15 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "test": "node --test",
+        "test": "node --test && npm run test:dom",
         "dev": "vite --host 127.0.0.1",
-        "preview": "vite preview"
+        "preview": "vite preview",
+        "test:dom": "node --test test-support/policy-version-dom-regression.mjs"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.3.4",
         "@vitejs/plugin-vue": "^6.0.10",
+        "jsdom": "31.0.1",
         "tailwindcss": "^4.3.4",
         "vite": "^8.3.5"
     },

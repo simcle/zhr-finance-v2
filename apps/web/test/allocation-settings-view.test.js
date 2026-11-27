@@ -190,3 +190,19 @@ test('Vue same-user new login does not inherit old request 401 invalidation',asy
         assert.equal(v.state.active,null);assert.deepEqual({...v.state.errors},{});
     });
 });
+
+test('Hierarchy distinguishes GROUP/LEAF and status while retaining deep names, IDs and parent relationships', async () => view({ reader: { hierarchy: async () => ({ hierarchyRevision: 8, rows: [
+    { id: ROOT, parentId: null, depth: 0, name: 'Root GROUP', description: 'Root metadata', nodeKind: 'GROUP', status: 'ACTIVE', version: 2 },
+    { id: LEAF, parentId: ROOT, depth: 12, name: 'Long child name '.repeat(20), description: 'Retained description', nodeKind: 'LEAF', status: 'INACTIVE', version: 3 }
+] }) } }, async v => {
+    const list = find(v.root, n => n.props['aria-label'] === 'Allocation hierarchy');
+    const nodes = list.children.filter(n => n.type === 'li');
+    assert.equal(nodes.length, 2);
+    assert.equal(nodes[0].props['data-kind'], 'GROUP'); assert.equal(nodes[0].props['data-status'], 'ACTIVE');
+    assert.equal(nodes[1].props['data-kind'], 'LEAF'); assert.equal(nodes[1].props['data-status'], 'INACTIVE');
+    assert.match(text(nodes[1]), /Long child name/); assert.ok(text(nodes[1]).includes(LEAF));
+    assert.ok(text(nodes[1]).includes(`Parent: ${ROOT}`)); assert.match(text(nodes[1]), /Level 12/);
+    assert.equal(nodes[1].children[0].props.style.paddingLeft, '192px');
+    assert.match(v.text(), /Hierarchy revision:\s*8/);
+    assert.deepEqual(v.calls.reads.map(c => c[0]).sort(), ['active', 'hierarchy', 'versions']);
+}));

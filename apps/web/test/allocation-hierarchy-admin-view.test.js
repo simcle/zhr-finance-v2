@@ -46,6 +46,7 @@ async function view(options,run){
  const dialogPart=tag=>Vue.defineComponent({inheritAttrs:false,setup:(_,{slots,attrs})=>()=>Vue.h(tag,attrs,slots.default?.())});
  const headless={Dialog:Vue.defineComponent({props:{open:Boolean},inheritAttrs:false,setup:(props,{slots,attrs})=>()=>props.open?Vue.h('div',{...attrs,role:'dialog','aria-modal':'true'},slots.default?.()):null}),DialogPanel:dialogPart('section'),DialogTitle:dialogPart('h2'),DialogDescription:dialogPart('p')};
  const component=compile('../src/components/allocations/AllocationHierarchyAdmin.vue',{
+  '../ui/AppSelect.vue': { default: Vue.defineComponent({ props: ['modelValue', 'options', 'disabled', 'label', 'placeholder'], emits: ['update:modelValue'], setup: (props, { emit, attrs }) => () => Vue.h('div', { 'data-edit-select': true, 'data-disabled': props.disabled, 'onUpdate:modelValue': value => emit('update:modelValue', value) }, [Vue.h('label', { for: attrs.id }, props.label), Vue.h('span', props.options.find(option => option.value === props.modelValue)?.label ?? props.placeholder), ...props.options.map(option => Vue.h('option', { value: option.value }, option.label))]) }) },
   '@headlessui/vue':headless,vue:Vue,'vue-router':{useRouter:()=>({replace:async()=>{}})},'../../stores/auth.js':{useAuthStore:()=>auth},
   '../../services/allocation-hierarchy-admin.js':{...admin,postHierarchyAttempt:async a=>{posts.push(a);return options.post?.(a);}},
   '../../services/allocation-hierarchy-editor.js':editorModule
@@ -56,7 +57,7 @@ async function view(options,run){
   '../services/allocation-settings.js':{allocationSettingsReader:{hierarchy:async()=>h(),active:async()=>({policyState:{state:'NONE',hierarchyRevision:2,activeHierarchyRevision:null,activePolicyId:null,activeVersion:null},policy:null}),versions:async()=>[]}},
   '../services/allocation-settings-access.js':access,'../services/allocation-settings-workspace.js':workspace,'../utils/allocation-settings-format.js':format
  }):component;
- const root=host('root'),vnode=Vue.createVNode(page,{hierarchy:options.empty?null:h(),refresh:async()=>{refreshes++;}});renderer.render(vnode,root);await flush();
+ const root=host('root'),vnode=Vue.createVNode(page,{hierarchy:options.empty?null:(options.hierarchy??h()),refresh:async()=>{refreshes++;}});renderer.render(vnode,root);await flush();
  const v={root,auth,posts,state:vnode.component.setupState.state,text:()=>text(root),get refreshes(){return refreshes;},
  async click(label){const b=find(root,n=>n.type==='button'&&text(n).trim()===label);assert.ok(b,label);assert.ok(!b.props.disabled,`disabled ${label}`);await b.props.onClick();await flush();},
  async submit(){const form=find(root,n=>n.type==='form');assert.ok(form);await form.props.onSubmit({preventDefault(){}});await flush();}};
@@ -109,4 +110,89 @@ test('Drawer dismissal cannot reset an uncertain operation',()=>view({post:async
  await v.click('Create GROUP');v.state.name='Pending';await v.submit();
  const dialog=find(v.root,n=>n.props.role==='dialog');assert.ok(dialog);dialog.props.onClose();await flush();
  assert.equal(v.state.phase,'uncertain');assert.ok(find(v.root,n=>n.props.role==='dialog'));assert.equal(v.posts.length,1);
+}));
+
+test('Enterprise drawer keeps labelled fields, revision intent and horizontal actions while editing', () => view({}, async v => {
+    await v.click('Create GROUP');
+    const dialog = find(v.root, n => n.props.role === 'dialog');
+    const panel = find(dialog, n => n.type === 'section');
+    assert.match(panel.props.class, /hierarchy-drawer/);
+    const name = find(panel, n => n.props.id === 'hierarchy-name');
+    assert.equal(name.props.maxlength, '120'); assert.equal(name.props.required, '');
+    const description = find(panel, n => n.props.id === 'hierarchy-description');
+    assert.equal(description.props.maxlength, '500');
+    v.state.name = 'Enterprise group'; v.state.description = 'Metadata preserved';
+    const actions = find(panel, n => n.props.class?.includes('hierarchy-drawer-actions'));
+    assert.ok(find(actions, n => n.type === 'button' && text(n) === 'Batal'));
+    assert.ok(find(actions, n => n.type === 'button' && text(n) === 'Buat GROUP'));
+    await v.submit();
+    assert.equal(v.posts.length, 1);
+    assert.equal(v.posts[0].body.expectedHierarchyRevision, 2);
+    assert.deepEqual(v.posts[0].body.input, { name: 'Enterprise group', description: 'Metadata preserved', nodeKind: 'GROUP', parentId: null });
+}));
+
+test('Enterprise edit drawer retains validation ARIA and cancel never submits metadata', () => view({}, async v => {
+    find(v.root, n => n.props.id === 'hierarchy-edit-node').props['onUpdate:modelValue'](LEAF);
+    await flush(); await v.click('Edit Metadata');
+    v.state.name = ''; await v.submit();
+    const name = find(v.root, n => n.props.id === 'hierarchy-name');
+    assert.equal(name.props['aria-invalid'], true);
+    assert.equal(name.props['aria-describedby'], 'hierarchy-name-error');
+    assert.match(v.text(), /1–120/); assert.equal(v.posts.length, 0);
+    await v.click('Batal'); assert.equal(find(v.root, n => n.props.role === 'dialog'), null);
+    assert.equal(v.posts.length, 0);
+}));
+
+
+for (const [id, kind, name] of [[ROOT, 'GROUP', 'Root GROUP'], [LEAF, 'LEAF', 'Child LEAF']]) test(`AppSelect ${kind} selection opens exact metadata context`, () => view({}, async v => {
+    const select = find(v.root, n => n.props.id === 'hierarchy-edit-node');
+    assert.ok(select.props['data-edit-select']);
+    assert.match(text(select), /Pilih Allocation/);
+    assert.equal(find(select, n => n.type === 'option' && n.props.value === ''), null);
+    const edit = find(v.root, n => n.type === 'button' && text(n).trim() === 'Edit Metadata');
+    assert.equal(edit.props.disabled, true);
+    const leaf = find(select, n => n.type === 'option' && n.props.value === LEAF);
+    assert.equal(text(leaf), 'Root GROUP / Child LEAF · LEAF');
+    select.props['onUpdate:modelValue'](id); await flush();
+    assert.equal(edit.props.disabled, false);
+    await v.click('Edit Metadata');
+    assert.equal(v.state.nodeId, id); assert.equal(v.state.name, name); assert.equal(v.state.nodeKind, kind);
+    assert.equal(v.posts.length, 0);
+}));
+
+test('Edit options retain ordered identities and full long hierarchy paths without eligibility filtering', () => {
+    const hierarchy = h(); hierarchy.rows[0].name = 'Long root name '.repeat(12); hierarchy.rows[1].status = 'INACTIVE';
+    return view({ hierarchy }, async v => {
+        const select = find(v.root, n => n.props.id === 'hierarchy-edit-node');
+        const options = select.children.filter(n => n.type === 'option');
+        assert.deepEqual(options.map(n => n.props.value), [ROOT, LEAF]);
+        assert.equal(text(options[1]), `${hierarchy.rows[0].name} / Child LEAF · LEAF`);
+        select.props['onUpdate:modelValue'](LEAF); await flush(); await v.click('Edit Metadata');
+        assert.equal(v.state.nodeId, LEAF); assert.equal(v.state.nodeVersion, 3); assert.equal(v.state.revision, 2);
+        assert.equal(v.posts.length, 0);
+    });
+});
+
+
+for (const kind of ['GROUP', 'LEAF']) test(`Parent AppSelect ${kind} keeps ROOT mapping and eligible nested GROUP identity`, () => {
+ const nested = '507f1f77bcf86cd799439014'; const hierarchy = h(); hierarchy.rows.push({ ...hierarchy.rows[0], id: nested, name: 'Nested GROUP', parentId: ROOT, depth: 1 });
+ return view({ hierarchy }, async v => {
+  await v.click(`Create ${kind}`);
+  const parent = find(v.root, n => n.props.id === 'hierarchy-parent');
+  assert.equal(parent.type, 'div');
+  const options = parent.children.filter(n => n.type === 'option');
+  assert.deepEqual(options.map(n => n.props.value), kind === 'GROUP' ? ['', ROOT, nested] : [ROOT, nested]);
+  assert.ok(text(options.at(-1)).includes('Root GROUP / Nested GROUP'));
+  assert.equal(find(parent,n=>n.type==='option'&&text(n).includes('Pilih parent')), null);
+  parent.props['onUpdate:modelValue'](nested); await flush();
+  v.state.name = 'New node'; await v.submit();
+  assert.equal(v.posts[0].body.input.parentId, nested); assert.equal(v.posts[0].body.input.nodeKind, kind);
+  assert.equal(v.posts[0].body.expectedHierarchyRevision, 2);
+ });
+});
+test('Explicit ROOT option maps to null without automatic node creation',()=>view({},async v=>{
+ await v.click('Create GROUP');const parent=find(v.root,n=>n.props.id==='hierarchy-parent');
+ assert.ok(find(parent,n=>n.type==='option'&&n.props.value===''&&text(n)==='ROOT (tanpa parent)'));
+ parent.props['onUpdate:modelValue'](ROOT);await flush();parent.props['onUpdate:modelValue']('');await flush();
+ assert.equal(v.posts.length,0);v.state.name='Root node';await v.submit();assert.equal(v.posts[0].body.input.parentId,null);
 }));

@@ -46,12 +46,13 @@ async function view(options,run){
  const auth=Vue.reactive({user:{id:USER,role:options.role??'ADMIN'},isAuthenticated:true,sessionEpoch:1,invalidateSession(){this.isAuthenticated=false;this.sessionEpoch++;}});
  const values=new Map();globalThis.sessionStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
  const calls={contexts:0,previews:[],posts:[],refresh:0};
- const api={active:async()=>options.active??({policyState:{state:'NONE',hierarchyRevision:2,activeHierarchyRevision:null,activePolicyId:null,activeVersion:null},policy:null}),context:async()=>{calls.contexts++;return options.context??{hierarchyRevision:2,lastVersion:1,activePolicyId:null,activeVersion:null,activeHierarchyRevision:null,activationRevision:0};},detail:async()=>policy(),preview:async b=>{calls.previews.push(b);return {hierarchyRevision:2,amount:b.amount,policy:{name:b.input.name,rows:policy().rows},distribution:[{allocationId:LEAF,amount:b.amount}],totalAllocated:b.amount};},execute:async a=>{calls.posts.push(a);if(options.execute)return options.execute(a);return {requestId:a.body.requestId,operation:a.operation,replayed:false,historical:true,changed:options.noop?false:true,result:{targetId:ROOT,version:a.version??a.body.expectedLastVersion+1,hierarchyRevision:2,activationRevision:1}};}};
+ const api={active:async()=>options.active??({policyState:{state:'NONE',hierarchyRevision:2,activeHierarchyRevision:null,activePolicyId:null,activeVersion:null},policy:null}),context:async()=>{calls.contexts++;return options.context??{hierarchyRevision:2,lastVersion:1,activePolicyId:null,activeVersion:null,activeHierarchyRevision:null,activationRevision:0};},detail:async version=>{calls.details??=[];calls.details.push(version);return {...policy(),version};},preview:async b=>{calls.previews.push(b);return {hierarchyRevision:2,amount:b.amount,policy:{name:b.input.name,rows:policy().rows},distribution:[{allocationId:LEAF,amount:b.amount}],totalAllocated:b.amount};},execute:async a=>{calls.posts.push(a);if(options.execute)return options.execute(a);return {requestId:a.body.requestId,operation:a.operation,replayed:false,historical:true,changed:options.noop?false:true,result:{targetId:ROOT,version:a.version??a.body.expectedLastVersion+1,hierarchyRevision:2,activationRevision:1}};}};
  const part=tag=>Vue.defineComponent({inheritAttrs:false,setup:(_,{slots,attrs})=>()=>Vue.h(tag,attrs,slots.default?.())});
  const headless={Dialog:Vue.defineComponent({props:{open:Boolean},inheritAttrs:false,setup:(props,{slots,attrs})=>()=>props.open?Vue.h('div',{...attrs,role:'dialog'},slots.default?.()):null}),DialogPanel:part('section'),DialogTitle:part('h2'),DialogDescription:part('p')};
  const snapshot=compile('../src/components/allocations/AllocationPolicySnapshot.vue',{'../../utils/allocation-settings-format.js':format});
  const component=compile('../src/components/allocations/AllocationPolicyAdmin.vue',{
   vue:Vue,'@headlessui/vue':headless,'vue-router':{useRouter:()=>({replace:async()=>{}})},'../../stores/auth.js':{useAuthStore:()=>auth},
+  '../ui/AppSelect.vue':{default:Vue.defineComponent({props:['modelValue','options','disabled','label','placeholder'],emits:['update:modelValue'],setup:(p,{emit})=>()=>Vue.h('div',{'data-version-select':true,'data-disabled':p.disabled,'onUpdate:modelValue':value=>emit('update:modelValue',String(value))},[Vue.h('span',p.options.find(o=>o.value===p.modelValue)?.label??p.placeholder),...p.options.map(o=>Vue.h('option',{value:o.value},o.label))])})},
   './AllocationPolicySnapshot.vue':{default:snapshot},'../../services/allocation-policy-admin.js':{...policyService,policyAdminClient:api},'../../services/allocation-policy-editor.js':policyEditor,'../../utils/allocation-settings-format.js':format
  });
  const page=options.full?compile('../src/views/AllocationSettingsView.vue',{
@@ -60,8 +61,9 @@ async function view(options,run){
   '../services/allocation-settings.js':{allocationSettingsReader:{hierarchy:async()=>options.hierarchy??h(),active:async()=>({policyState:{state:'NONE',hierarchyRevision:2,activeHierarchyRevision:null,activePolicyId:null,activeVersion:null},policy:null}),versions:async()=>[policy()],version:async()=>policy()}},
   '../services/allocation-settings-access.js':access,'../services/allocation-settings-workspace.js':workspace,'../utils/allocation-settings-format.js':format
  }):component;
- const root=host('root'),vnode=Vue.createVNode(page,{hierarchy:options.hierarchy??h(),versions:[policy()],refresh:async()=>{calls.refresh++;}});renderer.render(vnode,root);await flush();
+ const root=host('root'),vnode=Vue.createVNode(page,{hierarchy:options.hierarchy??h(),versions:options.versions??[policy()],loading:options.loading??false,refresh:async()=>{calls.refresh++;}});renderer.render(vnode,root);await flush();
  const v={root,calls,state:vnode.component.setupState.state,text:()=>text(root),
+ async setVersions(versions){renderer.render(Vue.createVNode(page,{...vnode.props,versions}),root);await flush();},
  async click(label){const b=find(root,n=>n.type==='button'&&text(n).trim()===label);assert.ok(b,label);assert.ok(!b.props.disabled,'disabled '+label);await b.props.onClick();await flush();},
  async submit(){const f=find(root,n=>n.type==='form');assert.ok(f);await f.props.onSubmit({preventDefault(){}});await flush();}};
  try{await run(v);}finally{renderer.render(null,root);delete globalThis.sessionStorage;}
@@ -137,4 +139,72 @@ for(const status of ['CURRENT','STALE'])test(`Activation summary shows authorita
 }));
 test('Activation summary distinguishes NONE without inventing active name or version',()=>view({},async v=>{
  const select=find(v.root,n=>n.props.id==='policy-activation-version');select.props['onUpdate:modelValue'](1);await flush();await v.click('Tinjau aktivasi');const summary=find(v.root,n=>n.props['aria-label']==='Transisi policy aktif');assert.match(text(summary),/Belum ada policy aktif/);assert.match(text(summary),/NONE/);assert.match(text(summary),/v1 · Historical policy/);assert.equal(v.calls.posts.length,0);
+}));
+
+
+test('Version AppSelect preserves numeric mapping and only explicit review reads selected target',()=>view({versions:[{...policy(),version:9,name:'Long policy name '.repeat(12)},{...policy(),version:2}]},async v=>{
+ const select=find(v.root,n=>n.props.id==='policy-activation-version');assert.ok(select.props['data-version-select']);
+ const choices=select.children.filter(n=>n.type==='option');assert.deepEqual(choices.map(n=>n.props.value),['9','2']);
+ assert.match(text(choices[0]),/v9 · Long policy name/);assert.match(text(select.children[0]),/Pilih version dari riwayat/);
+ select.props['onUpdate:modelValue']('9');await flush();assert.match(text(select.children[0]),/v9 · Long policy name/);
+ assert.equal(v.calls.posts.length,0);assert.equal(v.calls.contexts,0);assert.equal(v.calls.details,undefined);
+ await v.click('Tinjau aktivasi');assert.deepEqual(v.calls.details,[9]);assert.equal(v.state.target.version,9);assert.equal(v.calls.posts.length,0);
+}));
+for(const options of [{versions:[]},{loading:true}])test(`Version selector preserves disabled state ${JSON.stringify(options)}`,()=>view(options,async v=>{
+ const select=find(v.root,n=>n.props.id==='policy-activation-version');assert.equal(select.props['data-disabled'],true);
+ const review=find(v.root,n=>n.type==='button'&&text(n).trim()==='Tinjau aktivasi');assert.equal(review.props.disabled,true);assert.equal(v.calls.posts.length,0);
+}));
+
+test('Refreshing version options preserves the chosen version without automatic selection or activation',()=>view({},async v=>{
+ const select=find(v.root,n=>n.props.id==='policy-activation-version');select.props['onUpdate:modelValue']('1');await flush();
+ await v.setVersions([{...policy(),name:'Updated label'},{...policy(),version:8}]);
+ assert.match(text(select.children[0]),/v1 · Updated label/);
+ assert.equal(v.calls.posts.length,0);assert.equal(v.calls.contexts,0);
+ select.props['onUpdate:modelValue']('');await flush();assert.match(text(select.children[0]),/Pilih version dari riwayat/);
+ assert.equal(find(v.root,n=>n.type==='button'&&text(n).trim()==='Tinjau aktivasi').props.disabled,true);
+}));
+
+
+for (const version of [1, 2]) test(`Trigger-only placeholder and real version ${version} preserve review mapping`,()=>view({versions:[policy(),{...policy(),version:2}]},async v=>{
+ const select=find(v.root,n=>n.props.id==='policy-activation-version');
+ const choices=select.children.filter(n=>n.type==='option');
+ assert.match(text(select.children[0]),/Pilih version dari riwayat/);
+ assert.deepEqual(choices.map(n=>n.props.value),['1','2']);
+ assert.ok(choices.every(n=>!text(n).includes('Pilih version dari riwayat')));
+ assert.equal(find(v.root,n=>n.type==='button'&&text(n).trim()==='Tinjau aktivasi').props.disabled,true);
+ select.props['onUpdate:modelValue'](String(version));await flush();
+ assert.match(text(select.children[0]),new RegExp(`v${version} · Historical policy`));
+ assert.equal(v.calls.posts.length,0);assert.equal(v.calls.details,undefined);
+ await v.click('Tinjau aktivasi');assert.deepEqual(v.calls.details,[version]);assert.equal(v.state.target.version,version);assert.equal(v.calls.posts.length,0);
+}));
+test('Refresh removal preserves selected identity but disables review of an unavailable version',()=>view({},async v=>{
+ const select=find(v.root,n=>n.props.id==='policy-activation-version');select.props['onUpdate:modelValue']('1');await flush();
+ await v.setVersions([{...policy(),version:2}]);
+ assert.equal(find(v.root,n=>n.type==='button'&&text(n).trim()==='Tinjau aktivasi').props.disabled,true);
+ assert.match(text(select.children[0]),/Pilih version dari riwayat/);
+ await v.setVersions([policy()]);assert.match(text(select.children[0]),/v1 · Historical policy/);
+ assert.equal(v.calls.posts.length,0);assert.equal(v.calls.contexts,0);
+}));
+
+test('Compact creation share rows preserve complete ordered hierarchy, labels and draft values',()=>view({hierarchy:{...h(),rows:[{...h().rows[0],name:'Long GROUP name '.repeat(12)},h().rows[1]]}},async v=>{
+ await v.click('Buat policy version');
+ const tree=find(v.root,n=>n.props['aria-label']==='Share GROUP dan LEAF');
+ const rows=tree.children.filter(n=>n.type==='li');
+ assert.deepEqual(rows.map(n=>n.props['data-kind']),['GROUP','LEAF']);
+ assert.deepEqual(rows.map(n=>n.props['data-depth']),[0,1]);
+ assert.deepEqual(rows.map(n=>n.props.style.marginLeft),['0px','16px']);
+ assert.ok(text(rows[0]).includes('Long GROUP name '.repeat(12)));
+ for(const [index,id] of [ROOT,LEAF].entries())assert.ok(find(rows[index],n=>n.type==='label'&&n.props.for===`policy-share-${id}`));
+ v.state.name='Preserved draft';v.state.shares={[ROOT]:'100',[LEAF]:'0'};await flush();
+ assert.equal(find(v.root,n=>n.props.id===`policy-share-${LEAF}`).value,'0');
+ find(v.root,n=>n.props.id===`policy-share-${LEAF}`).props.onBlur();await flush();
+ assert.match(v.text(),/0.00% \/ 100%/);assert.equal(v.state.name,'Preserved draft');assert.equal(v.state.shares[LEAF],'0');
+ assert.equal(v.calls.posts.length,0);assert.equal(v.calls.previews.length,0);
+}));
+test('Compact share editor preview retains exact integer bps, name, amount and revision without mutation',()=>view({},async v=>{
+ await v.click('Buat policy version');v.state.name='Preview draft';v.state.shares={[ROOT]:'100',[LEAF]:'100'};v.state.amount='10000';
+ await v.click('Lihat preview');
+ assert.deepEqual(v.calls.previews,[{expectedHierarchyRevision:2,amount:10000,input:{name:'Preview draft',shares:[{allocationId:ROOT,basisPoints:10000},{allocationId:LEAF,basisPoints:10000}]}}]);
+ assert.equal(v.state.name,'Preview draft');assert.equal(v.state.shares[ROOT],'100');assert.equal(v.state.shares[LEAF],'100');
+ assert.match(v.text(),/Total:/);assert.equal(v.calls.posts.length,0);
 }));
