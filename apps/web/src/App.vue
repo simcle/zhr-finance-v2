@@ -140,6 +140,9 @@
                 </RouterLink>
 
 
+                <div v-if="auth.isAuthenticated && ['ADMIN','FINANCE'].includes(auth.user?.role)" class="shell-nav-heading mt-6 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Reporting</div>
+                <RouterLink v-if="auth.isAuthenticated && ['ADMIN','FINANCE'].includes(auth.user?.role)" to="/reports/cash-flow" :aria-current="route.name === 'cash-flow-report' ? 'page' : undefined" class="shell-nav-link mt-2 flex h-10 items-center rounded-sm px-3 text-sm font-medium transition-colors" :class="route.name === 'cash-flow-report' ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'"><Landmark :size="17" /><span>Cash Flow Report</span></RouterLink>
+
                 <div class="mt-2 space-y-1">
                     <div
                         v-for="item in upcomingMenus"

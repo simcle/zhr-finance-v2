@@ -24,7 +24,7 @@ function shell({role = 'ADMIN', route = {name:'overview',path:'/',meta:{requires
  component.render = new Function('Vue', template.code)(Vue);
  return {component,auth};
 }
-const destinations = ['/', '/accounts', '/transactions', '/cash-in', '/cash-out', '/reallocation', '/book-transfer', '/allocation-settings'];
+const destinations = ['/', '/accounts', '/transactions', '/cash-in', '/cash-out', '/reallocation', '/book-transfer', '/reports/cash-flow', '/allocation-settings'];
 for(const role of ['ADMIN','FINANCE','VIEWER']) test(`Shell ${role} retains menu order and role-based visibility`,async()=>{
  const {component}=shell({role}); const html=await renderToString(Vue.createSSRApp(component));
  const links=[...html.matchAll(/href="([^"]+)"/g)].map(m=>m[1]);

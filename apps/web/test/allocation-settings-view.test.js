@@ -1,3 +1,4 @@
+import { cashFlowGuard } from '../src/services/cash-flow-report.js';
 import { bookTransferGuard } from '../src/services/book-transfer-access.js';
 import { reallocationGuard } from '../src/services/reallocation-access.js';
 import test from 'node:test';
@@ -139,7 +140,8 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
         '../stores/auth.js': { useAuthStore: () => auth },
         '../services/allocation-settings-access.js': access,
         '../services/reallocation-access.js': { reallocationGuard },
-        '../services/book-transfer-access.js': { bookTransferGuard }
+        '../services/book-transfer-access.js': { bookTransferGuard },
+        '../services/cash-flow-report.js': { cashFlowGuard }
     };
     const code = source.replace(/import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/g, (_match, bindings, path) => {
         if (path.endsWith('.vue')) return `const ${bindings.trim()} = {};`;
@@ -150,6 +152,9 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
     assert.equal(route.meta.requiresAuth, true);
     const result = await route.beforeEnter({ fullPath: '/allocation-settings' });
     assert.deepEqual(result, identity === 'anonymous' ? { name: 'login', query: { redirect: '/allocation-settings' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
+    const reporting = router.routes.find(item => item.path === '/reports/cash-flow');
+    assert.equal(reporting.meta.requiresAuth, true);
+    assert.deepEqual(await reporting.beforeEnter({ fullPath: '/reports/cash-flow' }), identity === 'anonymous' ? { name: 'login', query: { redirect: '/reports/cash-flow' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
 });
 
 function deferredView(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}

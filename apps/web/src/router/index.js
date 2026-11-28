@@ -21,7 +21,11 @@ import AllocationSettingsView from '../views/AllocationSettingsView.vue';
 import { useAuthStore } from '../stores/auth.js';
 import { allocationSettingsGuard } from '../services/allocation-settings-access.js';
 
+import CashFlowReportView from '../views/CashFlowReportView.vue';
+import {cashFlowGuard} from '../services/cash-flow-report.js';
+
 const routes = [
+    {path:'/reports/cash-flow',name:'cash-flow-report',component:CashFlowReportView,meta:{requiresAuth:true},beforeEnter:to=>cashFlowGuard(useAuthStore(),to)},
     { path: '/book-transfer', name: 'book-transfer', component: BookTransferView,
       meta: { requiresAuth: true }, beforeEnter: to => bookTransferGuard(useAuthStore(), to) },
     { path: '/reallocation', name: 'reallocation', component: ReallocationView,
