@@ -34,6 +34,7 @@ import {
     registerFinancialReadRoutes
 } from './modules/transactions/financial-transaction-read-routes.js';
 
+import { registerCashFlowReadRoutes } from './modules/reports/cash-flow-read-routes.js';
 import { registerDashboardReadRoutes } from './modules/dashboard/dashboard-read-routes.js';
 import { registerPhysicalBalanceReadRoutes } from './modules/accounts/physical-balance-read-routes.js';
 import { registerAllocationBalanceReadRoutes } from './modules/allocations/allocation-balance-read-routes.js';
@@ -57,6 +58,7 @@ export function createApp({
     allocationBalances,
     physicalBalances,
     dashboard,
+    cashFlow,
     allocationSettings,
     allocationPolicyAdministration,
     allocationPolicyMutations
@@ -78,6 +80,8 @@ export function createApp({
             'Financial read routes require authentication'
         );
     }
+
+    if (cashFlow && !auth) throw new Error('Cash flow reads require authentication');
 
     if (dashboard && !auth) throw new Error('Dashboard reads require authentication');
 
@@ -200,6 +204,8 @@ export function createApp({
                     authConfig.allowedOrigin
             });
         }
+
+        if (cashFlow) app.register(registerCashFlowReadRoutes, { prefix: '/api/v1/reports', cashFlow, guards });
 
         if (dashboard) app.register(registerDashboardReadRoutes, { prefix: '/api/v1/dashboard', dashboard, guards });
 

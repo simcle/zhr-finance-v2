@@ -39,6 +39,7 @@ import {
     FinancialTransactionReadRepository
 } from './modules/transactions/financial-transaction-read-repository.js';
 
+import { CashFlowReadRepository } from './modules/reports/cash-flow-read-repository.js';
 import { DashboardReadRepository } from './modules/dashboard/dashboard-read-repository.js';
 import { PhysicalBalanceReadRepository } from './modules/accounts/physical-balance-read-repository.js';
 import { AllocationBalanceReadRepository } from './modules/allocations/allocation-balance-read-repository.js';
@@ -136,6 +137,8 @@ const cashOutTargets = new CashOutTargetReadRepository({
     databaseName: config.mongodbDatabase
 });
 
+const cashFlow = new CashFlowReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
+
 const dashboard = new DashboardReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 
 const physicalBalances = new PhysicalBalanceReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
@@ -165,6 +168,7 @@ const app = createApp({
     allocationBalances,
     physicalBalances,
     dashboard,
+    cashFlow,
     allocationSettings,
     allocationPolicyAdministration: allocationSettings,
     allocationPolicyMutations: policyAdministration.service
