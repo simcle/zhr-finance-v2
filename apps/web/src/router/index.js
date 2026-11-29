@@ -24,7 +24,11 @@ import { allocationSettingsGuard } from '../services/allocation-settings-access.
 import CashFlowReportView from '../views/CashFlowReportView.vue';
 import {cashFlowGuard} from '../services/cash-flow-report.js';
 
+import AccountBalanceReportView from '../views/AccountBalanceReportView.vue';
+import {accountBalanceReportGuard} from '../services/account-balance-report.js';
+
 const routes = [
+    {path:'/reports/account-balances',name:'account-balance-report',component:AccountBalanceReportView,meta:{requiresAuth:true},beforeEnter:to=>accountBalanceReportGuard(useAuthStore(),to)},
     {path:'/reports/cash-flow',name:'cash-flow-report',component:CashFlowReportView,meta:{requiresAuth:true},beforeEnter:to=>cashFlowGuard(useAuthStore(),to)},
     { path: '/book-transfer', name: 'book-transfer', component: BookTransferView,
       meta: { requiresAuth: true }, beforeEnter: to => bookTransferGuard(useAuthStore(), to) },
