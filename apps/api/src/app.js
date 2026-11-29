@@ -35,6 +35,7 @@ import {
 } from './modules/transactions/financial-transaction-read-routes.js';
 
 import { registerAllocationReportReadRoutes } from './modules/reports/allocation-report-read-routes.js';
+import { registerAllocationMovementReadRoutes } from './modules/reports/allocation-movement-read-routes.js';
 import { registerAccountMovementReadRoutes } from './modules/reports/account-movement-read-routes.js';
 import { registerAccountBalanceReportRoutes } from './modules/reports/account-balance-read-routes.js';
 import { registerCashFlowReadRoutes } from './modules/reports/cash-flow-read-routes.js';
@@ -64,6 +65,7 @@ export function createApp({
     cashFlow,
     accountBalanceReport,
     accountMovements,
+    allocationMovements,
     allocationReport,
     allocationSettings,
     allocationPolicyAdministration,
@@ -88,6 +90,7 @@ export function createApp({
     }
 
     if (allocationReport && !auth) throw new Error('Allocation reports require authentication');
+    if (allocationMovements && !auth) throw new Error('Allocation movement reports require authentication');
     if (accountMovements && !auth) throw new Error('Account movement reports require authentication');
     if (accountBalanceReport && !auth) throw new Error('Account balance reports require authentication');
     if (cashFlow && !auth) throw new Error('Cash flow reads require authentication');
@@ -215,6 +218,7 @@ export function createApp({
         }
 
         if (allocationReport) app.register(registerAllocationReportReadRoutes, { prefix: '/api/v1/reports', allocationReport, guards });
+        if (allocationMovements) app.register(registerAllocationMovementReadRoutes, { prefix: '/api/v1/reports', allocationMovements, guards });
         if (accountMovements) app.register(registerAccountMovementReadRoutes, { prefix: '/api/v1/reports', accountMovements, guards });
         if (accountBalanceReport) app.register(registerAccountBalanceReportRoutes, { prefix: '/api/v1/reports', accountBalanceReport, guards });
         if (cashFlow) app.register(registerCashFlowReadRoutes, { prefix: '/api/v1/reports', cashFlow, guards });
