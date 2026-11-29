@@ -34,6 +34,7 @@ import {
     registerFinancialReadRoutes
 } from './modules/transactions/financial-transaction-read-routes.js';
 
+import { registerAccountMovementReadRoutes } from './modules/reports/account-movement-read-routes.js';
 import { registerAccountBalanceReportRoutes } from './modules/reports/account-balance-read-routes.js';
 import { registerCashFlowReadRoutes } from './modules/reports/cash-flow-read-routes.js';
 import { registerDashboardReadRoutes } from './modules/dashboard/dashboard-read-routes.js';
@@ -61,6 +62,7 @@ export function createApp({
     dashboard,
     cashFlow,
     accountBalanceReport,
+    accountMovements,
     allocationSettings,
     allocationPolicyAdministration,
     allocationPolicyMutations
@@ -83,6 +85,7 @@ export function createApp({
         );
     }
 
+    if (accountMovements && !auth) throw new Error('Account movement reports require authentication');
     if (accountBalanceReport && !auth) throw new Error('Account balance reports require authentication');
     if (cashFlow && !auth) throw new Error('Cash flow reads require authentication');
 
@@ -208,6 +211,7 @@ export function createApp({
             });
         }
 
+        if (accountMovements) app.register(registerAccountMovementReadRoutes, { prefix: '/api/v1/reports', accountMovements, guards });
         if (accountBalanceReport) app.register(registerAccountBalanceReportRoutes, { prefix: '/api/v1/reports', accountBalanceReport, guards });
         if (cashFlow) app.register(registerCashFlowReadRoutes, { prefix: '/api/v1/reports', cashFlow, guards });
 
