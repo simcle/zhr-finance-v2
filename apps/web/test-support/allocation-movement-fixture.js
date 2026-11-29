@@ -1,0 +1,11 @@
+import {allocationReportFixture,allocationId} from './allocation-report-fixture.js';
+export const leafA=allocationId(3),leafB=allocationId(4),leafC=allocationId(6);
+export const catalogFixture=allocationReportFixture;
+export function allocationMovementFixture(q={allocationId:leafA,month:'2026-11'},page=1,empty=false){
+ const y=+q.month.slice(0,4),m=+q.month.slice(5),periodStart=new Date(Date.UTC(y,m-1,1)-7*3600000).toISOString(),periodEndExclusive=new Date(Date.UTC(y,m,1)-7*3600000).toISOString();
+ const all=empty?[]:Array.from({length:51},(_,i)=>{const type=i===0?'CASH_OUT':i===1||i===2?'ALLOCATION_REALLOCATION':'CASH_IN',direction=i<2?'OUT':'IN';return {transactionId:(100-i).toString(16).padStart(24,'0'),transactionNo:`SYNTHETIC-${100-i}`,type,postedAt:periodStart,direction,amount:100,sequence:100-i,balanceBefore:direction==='OUT'?100:0,balanceAfter:direction==='IN'?100:0,counterpartyAllocationId:type==='ALLOCATION_REALLOCATION'?(q.allocationId===leafA?leafB:leafA):null};});
+ const metric=(type,direction)=>{const rows=all.filter(r=>r.type===type&&r.direction===direction);return {amount:rows.length*100,count:rows.length};};
+ const totals={cashIn:metric('CASH_IN','IN'),cashOut:metric('CASH_OUT','OUT'),reallocationIn:metric('ALLOCATION_REALLOCATION','IN'),reallocationOut:metric('ALLOCATION_REALLOCATION','OUT')};totals.netExternalAllocation=totals.cashIn.amount-totals.cashOut.amount;totals.netAllocationMovement=totals.netExternalAllocation+totals.reallocationIn.amount-totals.reallocationOut.amount;totals.transactionCount=all.length;totals.movementCount=all.length;
+ const limit=q.limit??50,hasMore=all.length>page*limit;
+ return {allocation:{allocationId:q.allocationId,parentId:q.allocationId===leafC?allocationId(5):allocationId(2),name:q.allocationId===leafA?'Material':q.allocationId===leafB?'Supplier':'Zero leaf',nodeKind:'LEAF',status:q.allocationId===leafA?'ACTIVE':q.allocationId===leafB?'ARCHIVED':'INACTIVE'},metadataBasis:'current',month:q.month,timezone:'Asia/Jakarta',periodStart,periodEndExclusive,cutoffExclusive:'2030-01-01T00:00:00.000Z',snapshotAt:'2026-11-29T00:00:00.000Z',dateBasis:'postedAt',status:'POSTED',totals,rows:all.slice((page-1)*limit,page*limit),pagination:{limit,hasMore,nextCursor:hasMore?'fixture_cursor_2':null}};
+}

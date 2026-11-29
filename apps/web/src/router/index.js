@@ -30,10 +30,13 @@ import {accountBalanceReportGuard} from '../services/account-balance-report.js';
 import AccountMovementReportView from '../views/AccountMovementReportView.vue';
 import {accountMovementReportGuard} from '../services/account-movement-report.js';
 
+import AllocationMovementReportView from '../views/AllocationMovementReportView.vue';
+import {allocationMovementReportGuard} from '../services/allocation-movement-report.js';
 import AllocationBalanceReportView from '../views/AllocationBalanceReportView.vue';
 import {allocationReportGuard} from '../services/allocation-balance-report.js';
 
 const routes = [
+    {path:'/reports/allocation-movements',name:'allocation-movement-report',component:AllocationMovementReportView,meta:{requiresAuth:true},beforeEnter:to=>allocationMovementReportGuard(useAuthStore(),to)},
     {path:'/reports/allocation-balances',name:'allocation-balance-report',component:AllocationBalanceReportView,meta:{requiresAuth:true},beforeEnter:to=>allocationReportGuard(useAuthStore(),to)},
     {path:'/reports/account-movements',name:'account-movement-report',component:AccountMovementReportView,meta:{requiresAuth:true},beforeEnter:to=>accountMovementReportGuard(useAuthStore(),to)},
     {path:'/reports/account-balances',name:'account-balance-report',component:AccountBalanceReportView,meta:{requiresAuth:true},beforeEnter:to=>accountBalanceReportGuard(useAuthStore(),to)},

@@ -1,3 +1,4 @@
+import { allocationMovementReportGuard } from '../src/services/allocation-movement-report.js';
 import { allocationReportGuard } from '../src/services/allocation-balance-report.js';
 import { accountMovementReportGuard } from '../src/services/account-movement-report.js';
 import { accountBalanceReportGuard } from '../src/services/account-balance-report.js';
@@ -146,6 +147,7 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
         '../services/book-transfer-access.js': { bookTransferGuard },
         '../services/cash-flow-report.js': { cashFlowGuard },
         '../services/account-balance-report.js': { accountBalanceReportGuard },
+        '../services/allocation-movement-report.js': { allocationMovementReportGuard },
         '../services/account-movement-report.js': { accountMovementReportGuard },
         '../services/allocation-balance-report.js': { allocationReportGuard }
     };
@@ -158,6 +160,9 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
     assert.equal(route.meta.requiresAuth, true);
     const result = await route.beforeEnter({ fullPath: '/allocation-settings' });
     assert.deepEqual(result, identity === 'anonymous' ? { name: 'login', query: { redirect: '/allocation-settings' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
+    const allocationMovement = router.routes.find(item => item.path === '/reports/allocation-movements');
+    assert.equal(allocationMovement.meta.requiresAuth, true);
+    assert.deepEqual(await allocationMovement.beforeEnter({ fullPath: '/reports/allocation-movements' }), identity === 'anonymous' ? { name: 'login', query: { redirect: '/reports/allocation-movements' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
     const allocationReport = router.routes.find(item => item.path === '/reports/allocation-balances');
     assert.equal(allocationReport.meta.requiresAuth, true);
     assert.deepEqual(await allocationReport.beforeEnter({ fullPath: '/reports/allocation-balances' }), identity === 'anonymous' ? { name: 'login', query: { redirect: '/reports/allocation-balances' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
