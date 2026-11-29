@@ -24,14 +24,14 @@ function shell({role = 'ADMIN', route = {name:'overview',path:'/',meta:{requires
  component.render = new Function('Vue', template.code)(Vue);
  return {component,auth};
 }
-const destinations = ['/', '/accounts', '/transactions', '/cash-in', '/cash-out', '/reallocation', '/book-transfer', '/reports/cash-flow', '/reports/account-balances', '/reports/account-movements', '/allocation-settings'];
+const destinations = ['/', '/accounts', '/transactions', '/cash-in', '/cash-out', '/reallocation', '/book-transfer', '/reports/cash-flow', '/reports/account-balances', '/reports/account-movements', '/reports/allocation-balances', '/allocation-settings'];
 for(const role of ['ADMIN','FINANCE','VIEWER']) test(`Shell ${role} retains menu order and role-based visibility`,async()=>{
  const {component}=shell({role}); const html=await renderToString(Vue.createSSRApp(component));
  const links=[...html.matchAll(/href="([^"]+)"/g)].map(m=>m[1]);
  assert.deepEqual(links,role==='VIEWER'?destinations.slice(0,3):destinations);
  assert.match(html,/ZHR FINANCE/);assert.match(html,/ZHR Finance V2/);assert.match(html,/finance@example.test/);assert.match(html,new RegExp(role));
 });
-for(const [name,path,href] of [['account-movement-report','/reports/account-movements','/reports/account-movements'],['account-balance-report','/reports/account-balances','/reports/account-balances'],['overview','/','/'],['physical-accounts','/accounts','/accounts'],['cash-in','/cash-in','/cash-in'],['cash-out','/cash-out','/cash-out'],['reallocation','/reallocation','/reallocation'],['book-transfer','/book-transfer','/book-transfer'],['allocation-settings','/allocation-settings','/allocation-settings']]) test(`Shell marks ${name} current`,async()=>{
+for(const [name,path,href] of [['allocation-balance-report','/reports/allocation-balances','/reports/allocation-balances'],['account-movement-report','/reports/account-movements','/reports/account-movements'],['account-balance-report','/reports/account-balances','/reports/account-balances'],['overview','/','/'],['physical-accounts','/accounts','/accounts'],['cash-in','/cash-in','/cash-in'],['cash-out','/cash-out','/cash-out'],['reallocation','/reallocation','/reallocation'],['book-transfer','/book-transfer','/book-transfer'],['allocation-settings','/allocation-settings','/allocation-settings']]) test(`Shell marks ${name} current`,async()=>{
  const {component}=shell({route:{name,path,meta:{requiresAuth:true}}});const html=await renderToString(Vue.createSSRApp(component));
  const anchor=[...html.matchAll(/<a\b[^>]*>/g)].map(m=>m[0]).find(s=>s.includes(`href="${href}"`));
  assert.match(anchor,/aria-current="page"/);

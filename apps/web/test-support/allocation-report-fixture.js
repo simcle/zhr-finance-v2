@@ -1,0 +1,7 @@
+export const allocationId=i=>i.toString(16).padStart(24,'0');
+export function allocationReportFixture(root=''){
+ const nodes=[{allocationId:allocationId(1),parentId:null,nodeKind:'GROUP',name:'Root',status:'ACTIVE',balance:40000},{allocationId:allocationId(2),parentId:allocationId(1),nodeKind:'GROUP',name:'Nested',status:'INACTIVE',balance:40000},{allocationId:allocationId(3),parentId:allocationId(2),nodeKind:'LEAF',name:'Material',status:'ACTIVE',balance:28000},{allocationId:allocationId(4),parentId:allocationId(2),nodeKind:'LEAF',name:'Supplier',status:'ARCHIVED',balance:12000},{allocationId:allocationId(5),parentId:null,nodeKind:'GROUP',name:'Zero group',status:'ARCHIVED',balance:0},{allocationId:allocationId(6),parentId:allocationId(5),nodeKind:'LEAF',name:'Zero leaf',status:'INACTIVE',balance:0}];
+ const ids=root===allocationId(1)?[1,2,3,4]:root===allocationId(2)?[2,3,4]:root===allocationId(5)?[5,6]:root?[Number.parseInt(root,16)]:[1,2,3,4,5,6];
+ const selected=nodes.filter(n=>ids.some(i=>allocationId(i)===n.allocationId));
+ return {snapshotAt:'2026-11-29T00:00:00.000Z',hierarchyRevision:8,scope:{kind:root?'SUBTREE':'ALL',rootAllocationId:root||null},totalLeafBalance:root===allocationId(3)?28000:root===allocationId(4)?12000:root===allocationId(5)||root===allocationId(6)?0:40000,groupCount:selected.filter(n=>n.nodeKind==='GROUP').length,leafCount:selected.filter(n=>n.nodeKind==='LEAF').length,nodes:selected};
+}
