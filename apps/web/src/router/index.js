@@ -27,7 +27,11 @@ import {cashFlowGuard} from '../services/cash-flow-report.js';
 import AccountBalanceReportView from '../views/AccountBalanceReportView.vue';
 import {accountBalanceReportGuard} from '../services/account-balance-report.js';
 
+import AccountMovementReportView from '../views/AccountMovementReportView.vue';
+import {accountMovementReportGuard} from '../services/account-movement-report.js';
+
 const routes = [
+    {path:'/reports/account-movements',name:'account-movement-report',component:AccountMovementReportView,meta:{requiresAuth:true},beforeEnter:to=>accountMovementReportGuard(useAuthStore(),to)},
     {path:'/reports/account-balances',name:'account-balance-report',component:AccountBalanceReportView,meta:{requiresAuth:true},beforeEnter:to=>accountBalanceReportGuard(useAuthStore(),to)},
     {path:'/reports/cash-flow',name:'cash-flow-report',component:CashFlowReportView,meta:{requiresAuth:true},beforeEnter:to=>cashFlowGuard(useAuthStore(),to)},
     { path: '/book-transfer', name: 'book-transfer', component: BookTransferView,

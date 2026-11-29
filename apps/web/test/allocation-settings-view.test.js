@@ -1,3 +1,4 @@
+import { accountMovementReportGuard } from '../src/services/account-movement-report.js';
 import { accountBalanceReportGuard } from '../src/services/account-balance-report.js';
 import { cashFlowGuard } from '../src/services/cash-flow-report.js';
 import { bookTransferGuard } from '../src/services/book-transfer-access.js';
@@ -143,7 +144,8 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
         '../services/reallocation-access.js': { reallocationGuard },
         '../services/book-transfer-access.js': { bookTransferGuard },
         '../services/cash-flow-report.js': { cashFlowGuard },
-        '../services/account-balance-report.js': { accountBalanceReportGuard }
+        '../services/account-balance-report.js': { accountBalanceReportGuard },
+        '../services/account-movement-report.js': { accountMovementReportGuard }
     };
     const code = source.replace(/import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/g, (_match, bindings, path) => {
         if (path.endsWith('.vue')) return `const ${bindings.trim()} = {};`;
@@ -154,6 +156,9 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
     assert.equal(route.meta.requiresAuth, true);
     const result = await route.beforeEnter({ fullPath: '/allocation-settings' });
     assert.deepEqual(result, identity === 'anonymous' ? { name: 'login', query: { redirect: '/allocation-settings' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
+    const movementReport = router.routes.find(item => item.path === '/reports/account-movements');
+    assert.equal(movementReport.meta.requiresAuth, true);
+    assert.deepEqual(await movementReport.beforeEnter({ fullPath: '/reports/account-movements' }), identity === 'anonymous' ? { name: 'login', query: { redirect: '/reports/account-movements' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
     const balanceReport = router.routes.find(item => item.path === '/reports/account-balances');
     assert.equal(balanceReport.meta.requiresAuth, true);
     assert.deepEqual(await balanceReport.beforeEnter({ fullPath: '/reports/account-balances' }), identity === 'anonymous' ? { name: 'login', query: { redirect: '/reports/account-balances' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
