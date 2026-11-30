@@ -1,3 +1,4 @@
+import {reportSnapshot,reportWait,boundedRead} from './report-export-budget.js';
 import {ObjectId} from 'mongodb';
 import {AllocationRepository} from '../allocations/allocation-repository.js';
 import {normalizeCreateAllocationNode} from '../allocations/allocation-domain.js';
@@ -46,15 +47,19 @@ export class AllocationReportReadRepository{
   if(!client||!databaseName)throw new TypeError('MongoDB client and databaseName required.');this.client=client;this.now=now;const db=client.db(databaseName);
   this.allocations=db.collection('allocations');this.balances=db.collection('allocation_balances');this.control=db.collection('allocation_hierarchy_control');
  }
- async read(query={}){
-  const scope=parseAllocationReportQuery(query),session=this.client.startSession();
-  try{return await session.withTransaction(async()=>{
-   const options={session,maxTimeMS:5000};
-   const control=await this.control.findOne({_id:'GLOBAL'},{...options,projection:{revision:1,fenceVersion:1}});
-   const nodes=await this.allocations.find({},{...options,projection:{_id:1,parentId:1,nodeKind:1,name:1,status:1}}).limit(ALLOCATION_REPORT_MAX_NODES+1).toArray();
+ readForExport(query,context){return this.read(query,context);}
+ async read(query={},context){
+  const scope=parseAllocationReportQuery(query);
+  return reportSnapshot(this.client,context,async session=>{
+   const options=context?context.options(session):{session,maxTimeMS:5000};
+   const control=await reportWait(context,this.control.findOne({_id:'GLOBAL'},{...options,projection:{revision:1,fenceVersion:1}}));
+   if(context&&control)context.input(control);
+   const nodeCursor=this.allocations.find({},{...options,projection:{_id:1,parentId:1,nodeKind:1,name:1,status:1}}).limit(ALLOCATION_REPORT_MAX_NODES+1);
+   const nodes=context?await boundedRead(nodeCursor,context,ALLOCATION_REPORT_MAX_NODES):await nodeCursor.toArray();
    if(nodes.length>ALLOCATION_REPORT_MAX_NODES)throw new AllocationReportLimitError();
-   const balances=await this.balances.find({},{...options,projection:{allocationId:1,balance:1,sequence:1}}).limit(ALLOCATION_REPORT_MAX_NODES+1).toArray();
+   const balanceCursor=this.balances.find({},{...options,projection:{allocationId:1,balance:1,sequence:1}}).limit(ALLOCATION_REPORT_MAX_NODES+1);
+   const balances=context?await boundedRead(balanceCursor,context,ALLOCATION_REPORT_MAX_NODES):await balanceCursor.toArray();
    return buildAllocationReport({nodes,balances,control,scope,snapshotAt:this.now().toISOString()});
-  },{readPreference:'primary',readConcern:{level:'snapshot'}});}finally{await session.endSession();}
+  });
  }
 }

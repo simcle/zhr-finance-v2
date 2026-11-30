@@ -1,3 +1,4 @@
+import {reportSnapshot,boundedRead} from './report-export-budget.js';
 import { Decimal128 } from 'mongodb';
 import { parseDashboardQuery } from '../dashboard/dashboard-read-repository.js';
 
@@ -75,17 +76,16 @@ export class CashFlowReadRepository {
         this.client = client; this.now = now;
         this.transactions = client.db(databaseName).collection('financial_transactions');
     }
-    async read(query) {
+    readForExport(query, context) { return this.read(query,context); }
+    async read(query, context) {
         const period = parseCashFlowQuery(query), cutoff = new Date(this.now().getTime());
         if (!Number.isFinite(cutoff.getTime())) invalid();
-        const session = this.client.startSession();
-        try {
-            return await session.withTransaction(async () => {
-                const rows = await this.transactions.aggregate(cashFlowPipeline(period, cutoff), {
-                    session, maxTimeMS: 5000, allowDiskUse: false
-                }).toArray();
-                return buildCashFlow(rows, period, cutoff);
-            }, { readPreference: 'primary', readConcern: { level: 'snapshot' } });
-        } finally { await session.endSession(); }
+        return reportSnapshot(this.client,context,async session => {
+            const cursor = this.transactions.aggregate(cashFlowPipeline(period,cutoff), {
+                ...(context ? context.options(session) : {session,maxTimeMS:5000}),allowDiskUse:false
+            });
+            const rows = context ? await boundedRead(cursor,context,155) : await cursor.toArray();
+            return buildCashFlow(rows,period,cutoff);
+        });
     }
 }

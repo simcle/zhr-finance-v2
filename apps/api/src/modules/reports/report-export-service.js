@@ -1,0 +1,94 @@
+import {parseCashFlowQuery} from './cash-flow-read-repository.js';
+import {parseAccountBalanceQuery} from './account-balance-read-repository.js';
+import {parseAccountMovementQuery} from './account-movement-read-repository.js';
+import {parseAllocationReportQuery} from './allocation-report-read-repository.js';
+import {parseAllocationMovementQuery} from './allocation-movement-read-repository.js';
+import {publicCashFlow} from './cash-flow-read-routes.js';
+import {publicAllocationReport} from './allocation-report-read-routes.js';
+import {createExportContext,ExportCapacity,ReportExportError,EXPORT_MAX_ROWS} from './report-export-budget.js';
+import {encodeReportCsv,CSV_SCHEMA_VERSION} from './report-export-csv.js';
+const column=(key,type='text',nullable=false)=>({key,type,nullable});
+const movementColumns=counterparty=>['postedAt','postedAtWib','transactionId','transactionNo','type','direction',...['amount','sequence','balanceBefore','balanceAfter'].map(key=>column(key,'integer')),counterparty].map(value=>typeof value==='string'?column(value,'text',value===counterparty):value);
+export const EXPORT_SCHEMAS=Object.freeze({
+    'cash-flow':[column('date'),...['cashIn.amount','cashIn.count','cashOut.amount','cashOut.count','netExternalMovement'].map(key=>column(key,'integer'))],
+    'account-balances':['accountId','code','name','type','status',column('balance','integer')].map(value=>typeof value==='string'?column(value):value),
+    'account-movements':movementColumns('counterpartyAccountId'),
+    allocations:['allocationId',column('parentId','text',true),column('depth','integer'),'nodeKind','name','status',column('leafBalanceRupiah','integer',true),column('groupRollupRupiah','integer',true)].map(value=>typeof value==='string'?column(value):value),
+    'allocation-movements':movementColumns('counterpartyAllocationId')
+});
+const filters={
+    'cash-flow':['month'],'account-balances':['accountId','type','status'],
+    'account-movements':['accountId','month'],allocations:['rootAllocationId'],'allocation-movements':['allocationId','month']
+};
+export function parseExportQuery(report,query={}) {
+    if(!Object.hasOwn(filters,report)||!query||Object.keys(query).some(key=>!filters[report].includes(key)))throw new ReportExportError('VALIDATION_ERROR',400);
+    switch(report){
+        case 'cash-flow':return parseCashFlowQuery(query);
+        case 'account-balances':return parseAccountBalanceQuery(query);
+        case 'account-movements':return parseAccountMovementQuery(query);
+        case 'allocations':return parseAllocationReportQuery(query);
+        case 'allocation-movements':return parseAllocationMovementQuery(query);
+    }
+}
+const text=(key,value)=>({key,value,type:'text',nullable:value===null}),integer=(key,value)=>({key,value,type:'integer'});
+const metric=(prefix,value)=>[integer(prefix+'.amount',value.amount),integer(prefix+'.count',value.count)];
+function wib(value) {
+    if(typeof value!=='string'||!Number.isFinite(Date.parse(value))||new Date(value).toISOString()!==value)throw new ReportExportError('EXPORT_DATA_INVALID',500);
+    return new Date(Date.parse(value)+7*3600000).toISOString().replace('T',' ').replace('Z',' +07:00');
+}
+export function exportRecords(report,data,generatedAt,context) {
+    if(report==='cash-flow')data=publicCashFlow(data);
+    if(report==='allocations')data=publicAllocationReport(data);
+    const metadata=[text('schemaVersion',CSV_SCHEMA_VERSION),text('reportName',report),text('exportGeneratedAt',generatedAt),text('timezone','Asia/Jakarta'),text('currency','IDR')];
+    const sourceMetadata=report==='cash-flow'?['month','periodStart','periodEndExclusive','cutoffExclusive','dateBasis','status']:['account-balances','allocations'].includes(report)?['snapshotAt']:['month','periodStart','periodEndExclusive','cutoffExclusive','snapshotAt','dateBasis','status','metadataBasis'];
+    for(const key of sourceMetadata)metadata.push(text(key,data[key]));
+    for(const entity of report==='account-movements'?['account']:report==='allocation-movements'?['allocation']:[])for(const [key,value] of Object.entries(data[entity])){
+        const allowed=entity==='account'?['accountId','code','name','type','status']:['allocationId','parentId','name','nodeKind','status'];
+        if(allowed.includes(key))metadata.push(text(entity+'.'+key,value));
+    }
+    let summary=[],details=[];
+    if(report==='cash-flow'){
+        summary=['cashIn','cashOut','bookTransfer','allocationReallocation'].flatMap(key=>metric('totals.'+key,data.totals[key]));
+        summary.push(integer('totals.netExternalMovement',data.totals.netExternalMovement),integer('totals.transactionCount',data.totals.transactionCount));
+        if(data.daily.length>31)throw new ReportExportError('EXPORT_TOO_LARGE');
+        details=data.daily.map(row=>({date:row.date,'cashIn.amount':row.cashIn.amount,'cashIn.count':row.cashIn.count,'cashOut.amount':row.cashOut.amount,'cashOut.count':row.cashOut.count,netExternalMovement:row.netExternalMovement}));
+    }else if(report==='account-balances'){
+        metadata.push(text('metadataBasis','current'));
+        for(const key of filters[report])metadata.push(text('appliedFilters.'+key,data.appliedFilters[key]));
+        summary=['totalBalance','accountCount','activeAccountCount','inactiveAccountCount'].map(key=>integer(key,data[key]));details=data.rows;
+    }else if(report==='allocations'){
+        metadata.push(text('metadataBasis','current'),text('scope.kind',data.scope.kind),text('scope.rootAllocationId',data.scope.rootAllocationId),integer('hierarchyRevision',data.hierarchyRevision));
+        summary=['totalLeafBalance','groupCount','leafCount'].map(key=>integer(key,data[key]));
+        const ancestors=[];
+        details=data.nodes.map(node=>{context.check();while(ancestors.length&&ancestors.at(-1)!==node.parentId)ancestors.pop();const depth=ancestors.length;if(node.nodeKind==='GROUP')ancestors.push(node.allocationId);return{allocationId:node.allocationId,parentId:node.parentId,depth,nodeKind:node.nodeKind,name:node.name,status:node.status,leafBalanceRupiah:node.nodeKind==='LEAF'?node.balance:null,groupRollupRupiah:node.nodeKind==='GROUP'?node.balance:null};});
+    }else{
+        const allocation=report==='allocation-movements';
+        const keys=allocation?['cashIn','cashOut','reallocationIn','reallocationOut']:['externalCashIn','externalCashOut','transferIn','transferOut'];
+        summary=keys.flatMap(key=>metric('totals.'+key,data.totals[key]));
+        for(const key of allocation?['netExternalAllocation','netAllocationMovement','movementCount','transactionCount']:['netExternalMovement','netAccountMovement','transactionCount'])summary.push(integer('totals.'+key,data.totals[key]));
+        details=data.rows.map(row=>{context.check();return{...row,postedAtWib:wib(row.postedAt)};});
+    }
+    if(!Array.isArray(details)||details.length>EXPORT_MAX_ROWS||data.pagination?.hasMore)throw new ReportExportError('EXPORT_TOO_LARGE');
+    return{columns:EXPORT_SCHEMAS[report],metadata,summary,details};
+}
+export class ReportExportService {
+    constructor({cashFlow,accountBalanceReport,accountMovements,allocationReport,allocationMovements,now=()=>new Date(),timeoutMS}) {
+        this.repositories={'cash-flow':cashFlow,'account-balances':accountBalanceReport,'account-movements':accountMovements,allocations:allocationReport,'allocation-movements':allocationMovements};
+        if(Object.values(this.repositories).some(repo=>typeof repo?.readForExport!=='function'))throw new TypeError('Five bounded export readers required.');
+        this.now=now;this.timeoutMS=timeoutMS;this.capacity=new ExportCapacity();
+    }
+    async prepare(report,query,{signal}={}) {
+        const parsed=parseExportQuery(report,query),context=createExportContext({signal,timeoutMS:this.timeoutMS});
+        try{
+            const data=await this.repositories[report].readForExport(query,context);context.check();
+            const generatedAt=this.now().toISOString();
+            const records=exportRecords(report,data,generatedAt,context);
+            const body=encodeReportCsv(records,context);context.check();
+            const scope=report==='account-balances'?[parsed.filters.accountId??'all',parsed.filters.type??'all-types',parsed.filters.status??'all-statuses'].join('_'):
+                report==='allocations'?parsed.rootAllocationId??'all':report==='account-movements'?parsed.accountId:report==='allocation-movements'?parsed.allocationId:'';
+            const filename=`zhr-finance-${report}${scope?'_'+scope:''}_${parsed.month??'current'}_${generatedAt.replace(/[-:.]/g,'')}.csv`;
+            if(!/^[a-zA-Z0-9_.-]+$/.test(filename))throw new ReportExportError('EXPORT_DATA_INVALID',500);
+            return{body,filename};
+        }finally{context.dispose();}
+    }
+}

@@ -1,3 +1,4 @@
+import {reportSnapshot,reportWait,boundedRead,exportRows,EXPORT_MAX_ROWS} from './report-export-budget.js';
 import { ObjectId } from 'mongodb';
 import { ALLOCATION_STATUS, TRANSACTION_STATUS } from '@zhr-finance/contracts';
 import { parseCashFlowQuery } from './cash-flow-read-repository.js';
@@ -145,22 +146,26 @@ export class AllocationMovementReadRepository {
         this.client=client; this.now=now; const db=client.db(databaseName);
         this.allocations=db.collection('allocations'); this.transactions=db.collection('financial_transactions'); this.ledgers=db.collection('allocation_ledgers');
     }
-    async read(query) {
+    readForExport(query,context) { return this.read(query,context); }
+    async read(query,context) {
         const parsed=parseAllocationMovementQuery(query),cutoff=new Date(this.now().getTime()); if (!Number.isFinite(cutoff.getTime())) fail();
-        const session=this.client.startSession();
-        try { return await session.withTransaction(async () => {
-            const options={ session,maxTimeMS:5000 },projection={ name:1,nodeKind:1,parentId:1,status:1 };
-            const allocation=await this.allocations.findOne({ _id:new ObjectId(parsed.allocationId) },{ ...options,projection });
+        if(context)parsed.limit=EXPORT_MAX_ROWS;
+        return reportSnapshot(this.client,context,async session => {
+            const options=context?context.options(session):{ session,maxTimeMS:5000 },projection={ name:1,nodeKind:1,parentId:1,status:1 };
+            const allocation=await reportWait(context,this.allocations.findOne({ _id:new ObjectId(parsed.allocationId) },{ ...options,projection }));
             if (!allocation) throw new AllocationMovementNotFoundError();
             validateAllocationMovementLeaf(allocation,parsed.allocationId);
-            const parent=await this.allocations.findOne({ _id:allocation.parentId },{ ...options,projection });
+            const parent=await reportWait(context,this.allocations.findOne({ _id:allocation.parentId },{ ...options,projection }));
             if (!parent || parent.nodeKind !== 'GROUP' || id(parent._id) !== id(allocation.parentId) || !Object.values(ALLOCATION_STATUS).includes(parent.status)) fail();
             try { normalizeCreateAllocationNode({ name:parent.name,nodeKind:parent.nodeKind,parentId:parent.parentId }); } catch { fail(); }
-            if (await this.allocations.findOne({ parentId:allocation._id },{ ...options,projection:{ _id:1 } })) fail();
-            if ((await this.transactions.aggregate(allocationMovementMissingPipeline(parsed,cutoff),{ ...options,allowDiskUse:false }).toArray()).length) fail();
+            if (await reportWait(context,this.allocations.findOne({ parentId:allocation._id },{ ...options,projection:{ _id:1 } }))) fail();
+            if(context){context.input(allocation);context.input(parent);await boundedRead(this.ledgers.find({allocationId:allocation._id},{...options,projection:{_id:1}}).limit(EXPORT_MAX_ROWS+1),context,EXPORT_MAX_ROWS,false);}
+            const probe=this.transactions.aggregate(allocationMovementMissingPipeline(parsed,cutoff),{ ...options,allowDiskUse:false });
+            const invalid=context?await boundedRead(probe,context,1):await probe.toArray();
+            if(invalid.length)fail();
             const cursor=this.ledgers.aggregate(allocationMovementPipeline(parsed.allocationId),{ ...options,allowDiskUse:false,batchSize:100 });
             async function* transactions() {
-                for await (const envelope of cursor) {
+                for await (const envelope of (context?exportRows(cursor,context):cursor)) {
                     if (!Array.isArray(envelope.parent) || envelope.parent.length !== 1) fail();
                     const transaction=envelope.parent[0];
                     if (transaction.type === 'ALLOCATION_REALLOCATION') {
@@ -176,7 +181,6 @@ export class AllocationMovementReadRepository {
             }
             try { return await buildAllocationMovementReport({ allocation,transactions:transactions(),parsed,cutoff,snapshotAt:this.now().toISOString() }); }
             finally { await cursor.close(); }
-        },{ readPreference:'primary',readConcern:{ level:'snapshot' } }); }
-        finally { await session.endSession(); }
+        });
     }
 }

@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createApp} from '../src/app.js';
+import {exportFixture,queries,oid,parseCsv} from '../test-support/report-export-fixture.js';
+import {ReportExportError} from '../src/modules/reports/report-export-budget.js';
+async function withApp(run,{timeoutMS,aborted=false}={}){
+ const f=exportFixture(2),state={role:'ADMIN'};if(timeoutMS)f.service.timeoutMS=timeoutMS;
+ const auth={users:{findById:async id=>({_id:id,role:state.role,status:'ACTIVE'})},sessions:{isActive:async()=>true},authConfig:{jwtSecret:'test-only-report-export-session',cookieName:'report_export_fixture',allowedOrigin:'http://127.0.0.1:5173'}};
+ const app=createApp({auth,reportExports:f.service});if(aborted)app.addHook('preHandler',async request=>{setTimeout(()=>request.raw.emit('aborted'),5);});
+ try{await app.ready();const cookie=id=>'report_export_fixture='+app.jwt.sign({sub:oid(id).toHexString(),jti:'a'.repeat(64)});
+ const get=(report='cash-flow',query=queries[report],{user=900,logged=true,headers={}}={})=>app.inject({method:'GET',url:`/api/v1/reports/${report}/export.csv?${new URLSearchParams(query)}`,headers:{...(logged?{cookie:cookie(user)}:{}),...headers}});
+ await run({...f,fixtureState:f.state,app,get,state});}finally{await app.close();}
+}
+for(const report of Object.keys(queries))for(const role of ['ADMIN','FINANCE','VIEWER','anonymous'])test(`${report} export RBAC ${role}`,()=>withApp(async({get,state,seen,service})=>{
+ state.role=role;const r=await get(report,queries[report],{logged:role!=='anonymous'});assert.equal(r.statusCode,role==='anonymous'?401:role==='VIEWER'?403:200);assert.equal(r.headers['cache-control'],'no-store');assert.equal(r.headers['x-content-type-options'],'nosniff');assert.equal(service.capacity.users.size,0);
+ if(['ADMIN','FINANCE'].includes(role)){assert.equal(r.headers['content-type'],'text/csv; charset=utf-8');assert.match(r.headers['content-disposition'],/^attachment; filename="[A-Za-z0-9_.-]+\.csv"$/);assert.ok(parseCsv(r.rawPayload).length>1);}else{assert.equal(seen.length,0);assert.equal(r.headers['content-disposition'],undefined);}
+}));
+for(const headers of [{origin:'https://evil.example'},{origin:'null'},{'sec-fetch-site':'cross-site'},{'sec-fetch-site':'cross-site,same-origin'},{origin:'http://127.0.0.1:5174'}])test(`Foreign/cross-site download forbidden ${JSON.stringify(headers)}`,()=>withApp(async({get,seen})=>{const r=await get('cash-flow',queries['cash-flow'],{headers});assert.equal(r.statusCode,403);assert.equal(seen.length,0);assert.equal(r.headers['content-disposition'],undefined);assert.equal(r.headers['access-control-allow-origin'],undefined);}));
+test('Exact allowed Origin and same-origin fetch are accepted without CORS relaxation',()=>withApp(async({get})=>{const r=await get('cash-flow',queries['cash-flow'],{headers:{origin:'http://127.0.0.1:5173','sec-fetch-site':'same-origin'}});assert.equal(r.statusCode,200);assert.equal(r.headers['access-control-allow-origin'],undefined);}));
+for(const report of Object.keys(queries))test(`${report} unknown/pagination query rejects without reads or attachment`,()=>withApp(async({get,seen,service})=>{for(const key of ['limit','cursor','format','token']){const r=await get(report,{...queries[report],[key]:'PRIVATE'});assert.equal(r.statusCode,400);assert.equal(r.headers['content-disposition'],undefined);assert.ok(!r.body.includes('PRIVATE'));}assert.equal(seen.length,0);assert.equal(service.capacity.users.size,0);}));
+test('GROUP target rejected, missing target 404, invalid filter 400',()=>withApp(async({get})=>{for(const [report,q,status] of [['allocation-movements',{allocationId:oid(100).toHexString(),month:'2026-11'},400],['account-movements',{accountId:oid(999).toHexString(),month:'2026-11'},404],['allocations',{rootAllocationId:oid(999).toHexString()},404],['account-balances',{type:'UNKNOWN'},400]]){const r=await get(report,q);assert.equal(r.statusCode,status);assert.equal(r.headers['content-disposition'],undefined);}}));
+test('Late financial integrity failure never becomes a partial successful CSV',()=>withApp(async({get,db,service,seen})=>{db.allocation_ledgers[0].balanceAfter++;const r=await get('allocation-movements');assert.equal(r.statusCode,500);assert.equal(r.json().error.code,'EXPORT_DATA_INVALID');assert.ok(r.json().error.requestId);assert.ok(!r.body.includes('PRIVATE'));assert.equal(r.headers['content-disposition'],undefined);assert.match(r.headers['content-type'],/application\/json/);assert.ok(!r.body.includes('record_type'));assert.equal(service.capacity.users.size,0);assert.ok(seen.some(e=>e.kind==='abort'));}));
+test('Encoded byte overflow and malformed text are sanitized before headers/body',()=>withApp(async({get,service})=>{
+ service.repositories['account-balances'].readForExport=async()=>({snapshotAt:'2026-12-01T00:00:00.000Z',appliedFilters:{accountId:null,type:null,status:null},totalBalance:0,accountCount:1,activeAccountCount:1,inactiveAccountCount:0,rows:[{accountId:oid(1).toHexString(),code:'BANK-A',name:'a'.repeat(10*1024*1024),type:'BANK',status:'ACTIVE',balance:0}],pagination:{hasMore:false}});
+ let r=await get('account-balances');assert.equal(r.statusCode,503);assert.equal(r.json().error.code,'EXPORT_TOO_LARGE');assert.equal(r.headers['content-disposition'],undefined);
+ service.repositories['account-balances'].readForExport=async()=>{throw new Error('PRIVATE database URI');};r=await get('account-balances');assert.equal(r.statusCode,500);assert.ok(!r.body.includes('PRIVATE'));assert.equal(r.headers['content-disposition'],undefined);assert.equal(service.capacity.users.size,0);
+}));
+test('Unknown internal export error codes are not exposed',()=>withApp(async({get,service})=>{service.prepare=async()=>{throw new ReportExportError('PRIVATE',503);};const r=await get();assert.equal(r.statusCode,500);assert.equal(r.json().error.code,'INTERNAL_ERROR');assert.ok(!r.body.includes('PRIVATE'));assert.equal(service.capacity.users.size,0);}));
+test('One active export per user and two per process enforced until response completion',()=>withApp(async({get,service})=>{
+ let finish;const gate=new Promise(resolve=>finish=resolve),original=service.prepare.bind(service);service.prepare=async(...args)=>{await gate;return original(...args);};
+ const a=get('cash-flow',queries['cash-flow'],{user:900});await new Promise(setImmediate);
+ const duplicate=await get('cash-flow',queries['cash-flow'],{user:900});assert.equal(duplicate.statusCode,429);assert.equal(duplicate.json().error.code,'EXPORT_USER_BUSY');assert.equal(duplicate.headers['retry-after'],'1');
+ const b=get('cash-flow',queries['cash-flow'],{user:901});await new Promise(setImmediate);
+ const overflow=await get('cash-flow',queries['cash-flow'],{user:902});assert.equal(overflow.statusCode,503);assert.equal(overflow.json().error.code,'EXPORT_CAPACITY_BUSY');finish();assert.equal((await a).statusCode,200);assert.equal((await b).statusCode,200);assert.equal(service.capacity.users.size,0);assert.equal((await get()).statusCode,200);
+}));
+test('Overall export deadline closes resources and releases capacity',()=>withApp(async({get,fixtureState,service,seen})=>{
+ fixtureState.hang='physical_accounts';
+ const r=await get('account-balances');assert.equal(r.statusCode,503);assert.equal(r.json().error.code,'EXPORT_TIMEOUT');assert.equal(r.headers['content-disposition'],undefined);assert.equal(service.capacity.users.size,0);assert.ok(seen.some(e=>e.kind==='close'));assert.ok(seen.some(e=>e.kind==='abort'));assert.ok(seen.some(e=>e.kind==='end'));
+},{timeoutMS:15}));
+test('Client abort cancels preparation, cleans transaction and releases capacity',()=>withApp(async({get,fixtureState,service,seen})=>{fixtureState.hang='physical_accounts';const r=await get('account-balances');assert.equal(r.statusCode,499);assert.equal(r.json().error.code,'EXPORT_CANCELLED');assert.equal(r.headers['content-disposition'],undefined);assert.equal(service.capacity.users.size,0);assert.ok(seen.some(e=>e.kind==='close'));assert.ok(seen.some(e=>e.kind==='end'));},{timeoutMS:1000,aborted:true}));
+test('Export registration requires existing authentication and allowed origin',()=>{assert.throws(()=>createApp({reportExports:{}}),/authentication/);});

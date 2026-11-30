@@ -1,3 +1,4 @@
+import {registerReportExportRoutes} from './modules/reports/report-export-routes.js';
 
 import Fastify from 'fastify';
 
@@ -63,6 +64,7 @@ export function createApp({
     physicalBalances,
     dashboard,
     cashFlow,
+    reportExports,
     accountBalanceReport,
     accountMovements,
     allocationMovements,
@@ -89,6 +91,7 @@ export function createApp({
         );
     }
 
+    if (reportExports && (!auth || typeof auth.authConfig?.allowedOrigin !== 'string' || !auth.authConfig.allowedOrigin)) throw new Error('Reporting exports require authentication and an allowed origin');
     if (allocationReport && !auth) throw new Error('Allocation reports require authentication');
     if (allocationMovements && !auth) throw new Error('Allocation movement reports require authentication');
     if (accountMovements && !auth) throw new Error('Account movement reports require authentication');
@@ -217,6 +220,7 @@ export function createApp({
             });
         }
 
+        if (reportExports) app.register(registerReportExportRoutes, {prefix:'/api/v1/reports',reportExports,guards,allowedOrigin:authConfig.allowedOrigin});
         if (allocationReport) app.register(registerAllocationReportReadRoutes, { prefix: '/api/v1/reports', allocationReport, guards });
         if (allocationMovements) app.register(registerAllocationMovementReadRoutes, { prefix: '/api/v1/reports', allocationMovements, guards });
         if (accountMovements) app.register(registerAccountMovementReadRoutes, { prefix: '/api/v1/reports', accountMovements, guards });

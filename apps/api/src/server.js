@@ -1,3 +1,4 @@
+import {ReportExportService} from './modules/reports/report-export-service.js';
 
 import { loadConfig } from './config.js';
 import { createDatabase } from './database.js';
@@ -147,6 +148,8 @@ const accountMovements = new AccountMovementReadRepository({ client: database.cl
 const accountBalanceReport = new AccountBalanceReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 const cashFlow = new CashFlowReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 
+const reportExports = new ReportExportService({cashFlow,accountBalanceReport,accountMovements,allocationReport,allocationMovements});
+
 const dashboard = new DashboardReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 
 const physicalBalances = new PhysicalBalanceReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
@@ -177,6 +180,7 @@ const app = createApp({
     physicalBalances,
     dashboard,
     cashFlow,
+    reportExports,
     accountBalanceReport,
     accountMovements,
     allocationMovements,

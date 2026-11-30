@@ -1,3 +1,4 @@
+import {reportSnapshot,boundedRead,EXPORT_MAX_ROWS} from './report-export-budget.js';
 import { ObjectId } from 'mongodb';
 import { ACCOUNT_TYPE, ACCOUNT_STATUS } from '@zhr-finance/contracts';
 
@@ -73,15 +74,20 @@ export class AccountBalanceReadRepository {
         this.accounts = db.collection('physical_accounts');
         this.balances = db.collection('physical_account_balances');
     }
-    async read(query = {}) {
-        const parsed = parseAccountBalanceQuery(query), session = this.client.startSession();
-        try {
-            return await session.withTransaction(async () => {
-                // Validate the complete financial identity set, including guards outside the filter/page.
-                const accounts = await this.accounts.find({}, { session, maxTimeMS: 5000, projection: { _id: 1, code: 1, name: 1, type: 1, status: 1 } }).toArray();
-                const guards = await this.balances.find({}, { session, maxTimeMS: 5000, projection: { accountId: 1, balance: 1, version: 1 } }).toArray();
-                return buildAccountBalanceReport(accounts, guards, parsed, this.now().toISOString());
-            }, { readPreference: 'primary', readConcern: { level: 'snapshot' } });
-        } finally { await session.endSession(); }
+    readForExport(query,context) { return this.read(query,context); }
+    async read(query = {},context) {
+        const parsed = parseAccountBalanceQuery(query);
+        if(context)parsed.limit=EXPORT_MAX_ROWS; // Internal collector only; public query/DTO caps stay 100.
+        return reportSnapshot(this.client,context,async session => {
+            const options=context?context.options(session):{session,maxTimeMS:5000};
+            // Global validation remains before filters, including duplicate/orphan guards.
+            let accountCursor=this.accounts.find({},{...options,projection:{_id:1,code:1,name:1,type:1,status:1}});
+            if(context)accountCursor=accountCursor.limit(EXPORT_MAX_ROWS+1);
+            const accounts=context?await boundedRead(accountCursor,context):await accountCursor.toArray();
+            let guardCursor=this.balances.find({},{...options,projection:{accountId:1,balance:1,version:1}});
+            if(context)guardCursor=guardCursor.limit(EXPORT_MAX_ROWS+1);
+            const guards=context?await boundedRead(guardCursor,context):await guardCursor.toArray();
+            return buildAccountBalanceReport(accounts,guards,parsed,this.now().toISOString());
+        });
     }
 }

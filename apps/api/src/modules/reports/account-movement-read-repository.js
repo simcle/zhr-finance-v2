@@ -1,3 +1,4 @@
+import {reportSnapshot,reportWait,boundedRead,exportRows,EXPORT_MAX_ROWS} from './report-export-budget.js';
 import { ObjectId } from 'mongodb';
 import { ACCOUNT_TYPE, ACCOUNT_STATUS } from '@zhr-finance/contracts';
 import { parseCashFlowQuery } from './cash-flow-read-repository.js';
@@ -89,16 +90,20 @@ export class AccountMovementReadRepository {
         this.client=client;this.now=now;const db=client.db(databaseName);
         this.accounts=db.collection('physical_accounts');this.transactions=db.collection('financial_transactions');this.ledgers=db.collection('physical_account_ledgers');
     }
-    async read(query) {
+    readForExport(query,context) { return this.read(query,context); }
+    async read(query,context) {
         const parsed=parseAccountMovementQuery(query),cutoff=new Date(this.now().getTime());if(!Number.isFinite(cutoff.getTime()))fail();
-        const session=this.client.startSession();
-        try{return await session.withTransaction(async()=>{
-            const options={session,maxTimeMS:5000};
-            const account=await this.accounts.findOne({_id:new ObjectId(parsed.accountId)},{...options,projection:{code:1,name:1,type:1,status:1}});
+        if(context)parsed.limit=EXPORT_MAX_ROWS;
+        return reportSnapshot(this.client,context,async session=>{
+            const options=context?context.options(session):{session,maxTimeMS:5000};
+            const account=await reportWait(context,this.accounts.findOne({_id:new ObjectId(parsed.accountId)},{...options,projection:{code:1,name:1,type:1,status:1}}));
             if(!account)throw new AccountMovementNotFoundError();
-            if((await this.ledgers.aggregate(accountMovementIntegrityPipeline(parsed.accountId),{...options,allowDiskUse:false}).toArray()).length)fail();
+            if(context){context.input(account);await boundedRead(this.ledgers.find({accountId:new ObjectId(parsed.accountId)},{...options,projection:{_id:1}}).limit(EXPORT_MAX_ROWS+1),context,EXPORT_MAX_ROWS,false);}
+            const probe=this.ledgers.aggregate(accountMovementIntegrityPipeline(parsed.accountId),{...options,allowDiskUse:false});
+            const invalid=context?await boundedRead(probe,context,1):await probe.toArray();
+            if(invalid.length)fail();
             const cursor=this.transactions.aggregate(accountMovementPipeline(parsed,cutoff),{...options,allowDiskUse:false,batchSize:100});
-            try{return await buildAccountMovementReport({account,transactions:cursor,parsed,cutoff,snapshotAt:this.now().toISOString()});}finally{await cursor.close();}
-        },{readPreference:'primary',readConcern:{level:'snapshot'}});}finally{await session.endSession();}
+            try{return await buildAccountMovementReport({account,transactions:context?exportRows(cursor,context):cursor,parsed,cutoff,snapshotAt:this.now().toISOString()});}finally{await cursor.close();}
+        });
     }
 }
