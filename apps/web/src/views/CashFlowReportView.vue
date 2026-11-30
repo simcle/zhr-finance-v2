@@ -2,8 +2,10 @@
     <section class="cash-flow-page" aria-labelledby="cash-flow-title">
         <header class="report-header">
             <div><h1 id="cash-flow-title">Cash Flow Report</h1><p>Arus kas berdasarkan tanggal posting.</p></div>
-            <div v-if="permitted" class="report-toolbar"><AppMonthPicker v-model="month" label="Bulan laporan (WIB)" /><button type="button" :disabled="state.loading" @click="workspace.refresh(month)">Refresh</button></div>
+            <div v-if="permitted" class="report-toolbar"><AppMonthPicker v-model="month" label="Bulan laporan (WIB)" /><button type="button" :disabled="state.loading" @click="workspace.refresh(month)">Refresh</button><button type="button" class="report-export-button" :disabled="!exportReady || exportState.status==='preparing' || exportState.forbidden" :aria-busy="exportState.status==='preparing'" title="CSV menggunakan data saat diekspor dan dapat berbeda dari tampilan saat ini." @click="exporter.start()"><Download :size="16" aria-hidden="true" /><span>{{ exportState.status==='preparing' ? 'Preparing CSV...' : 'Export CSV' }}</span></button></div>
         </header>
+        <p v-if="permitted && exportState.error" role="alert" class="report-notice report-error report-export-feedback">{{ exportState.error }}</p>
+        <p v-else-if="permitted && exportState.status==='complete'" role="status" class="sr-only">Unduhan CSV dimulai.</p>
         <p v-if="!permitted" role="alert" class="report-notice">Cash Flow Report hanya tersedia untuk ADMIN dan FINANCE.</p>
         <template v-else>
             <p v-if="state.loading" role="status" class="report-notice">Memuat laporan {{ month }}...</p>
@@ -42,6 +44,8 @@
 <script setup>
 import {computed,reactive,ref,onMounted,onUnmounted,watch} from 'vue';
 import {useRouter} from 'vue-router';
+import {Download} from 'lucide-vue-next';
+import {initialReportExportState,createReportExportWorkspace,validReportExportFilters} from '../services/report-export.js';
 import {useAuthStore} from '../stores/auth.js';
 import AppMonthPicker from '../components/ui/AppMonthPicker.vue';
 import {currentWibMonth} from '../services/dashboard.js';
@@ -57,6 +61,12 @@ const externalEmpty=computed(()=>state.data.totals.cashIn.count===0&&state.data.
 const chartScale=computed(()=>cashFlowChartScale(maximum.value));
 const barHeight=amount=>cashFlowBarHeight(amount,chartScale.value.upper);
 const dateLabel=date=>`${date.slice(8)}/${date.slice(5,7)}/${date.slice(0,4)}`;
+const exportState=reactive(initialReportExportState());
+const exportFilters=computed(()=>({month:month.value}));
+const exportReady=computed(()=>permitted.value && !!state.data && !state.loading && !state.error && !state.stale && state.data.month===month.value && validReportExportFilters('cash-flow',exportFilters.value));
+const exporter=createReportExportWorkspace({auth,router,state:exportState,report:'cash-flow',filters:()=>exportFilters.value,available:()=>exportReady.value});
+watch(()=>[JSON.stringify(exportFilters.value),exportReady.value,auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>exporter.cancel(),{flush:'sync'});
+onUnmounted(()=>exporter.dispose());
 watch(month,()=>{void workspace.refresh(month.value);});
 watch(()=>[auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>{workspace.reset();void workspace.refresh(month.value);},{flush:'sync'});
 onMounted(()=>workspace.refresh(month.value));onUnmounted(workspace.dispose);
@@ -83,4 +93,7 @@ svg { display:block; width:100%; height:auto; max-height:210px; }
 .report-table-scroll { overflow-x:auto; margin-top:12px; }.report-table-scroll:focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
 table { width:100%; border-collapse:collapse; font-size:13px; } th,td { padding:10px 12px; border-bottom:1px solid var(--color-border); text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; } th:first-child { text-align:left; } thead { background:var(--color-canvas); } tbody th { font-weight:400; }
 @media(max-width:767px) { .report-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }.report-panel { padding:16px; }.report-kpis strong { font-size:20px; } }
+
+.report-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:160px;white-space:nowrap;}
+.report-export-button :deep(svg) {width:16px;height:16px;flex:none;}
 </style>

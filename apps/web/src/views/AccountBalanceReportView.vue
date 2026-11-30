@@ -1,6 +1,8 @@
 <template>
     <section class="account-balance-page" aria-labelledby="account-balance-title">
-        <header class="report-header"><div><h1 id="account-balance-title">Account Balance Report</h1><p>Posisi saldo terkini seluruh Physical Account.</p></div><button v-if="permitted" type="button" :disabled="state.loading" @click="refresh">Refresh</button></header>
+        <header class="report-header"><div><h1 id="account-balance-title">Account Balance Report</h1><p>Posisi saldo terkini seluruh Physical Account.</p></div><div v-if="permitted" class="report-toolbar"><button type="button" :disabled="state.loading" @click="refresh">Refresh</button><button type="button" class="report-export-button" :disabled="!exportReady || exportState.status==='preparing' || exportState.forbidden" :aria-busy="exportState.status==='preparing'" title="CSV menggunakan data saat diekspor dan dapat berbeda dari tampilan saat ini." @click="exporter.start()"><Download :size="16" aria-hidden="true" /><span>{{ exportState.status==='preparing' ? 'Preparing CSV...' : 'Export CSV' }}</span></button></div></header>
+        <p v-if="permitted && exportState.error" role="alert" class="report-notice report-error report-export-feedback">{{ exportState.error }}</p>
+        <p v-else-if="permitted && exportState.status==='complete'" role="status" class="sr-only">Unduhan CSV dimulai.</p>
         <p v-if="!permitted" role="alert" class="report-notice">Account Balance Report hanya tersedia untuk ADMIN dan FINANCE.</p>
         <template v-else>
             <section class="report-panel report-filters" aria-label="Filter laporan">
@@ -25,6 +27,8 @@
 <script setup>
 import {computed,reactive,ref,watch,onMounted,onUnmounted} from 'vue';
 import {useRouter} from 'vue-router';
+import {Download} from 'lucide-vue-next';
+import {initialReportExportState,createReportExportWorkspace,validReportExportFilters} from '../services/report-export.js';
 import {useAuthStore} from '../stores/auth.js';
 import AppSelect from '../components/ui/AppSelect.vue';
 import {canReadAccountBalances,initialAccountBalanceState,createAccountBalanceWorkspace} from '../services/account-balance-report.js';
@@ -37,6 +41,12 @@ const typeOptions=[{value:'',label:'All Types'},...['BANK','CASH','MARKETPLACE']
 const statusOptions=[{value:'',label:'All Statuses'},...['ACTIVE','INACTIVE'].map(value=>({value,label:value}))];
 const refresh=()=>workspace.refresh({type:type.value,status:status.value});
 const cards=computed(()=>state.data?[{label:'Total Balance',value:formatRupiah(state.data.totalBalance)},{label:'Total Accounts',value:state.data.accountCount},{label:'Active Accounts',value:state.data.activeAccountCount},{label:'Inactive Accounts',value:state.data.inactiveAccountCount}]:[]);
+const exportState=reactive(initialReportExportState());
+const exportFilters=computed(()=>({type:type.value,status:status.value}));
+const exportReady=computed(()=>permitted.value && !!state.data && !state.loading && !state.error && state.data.appliedFilters.type===(type.value||null) && state.data.appliedFilters.status===(status.value||null) && validReportExportFilters('account-balances',exportFilters.value));
+const exporter=createReportExportWorkspace({auth,router,state:exportState,report:'account-balances',filters:()=>exportFilters.value,available:()=>exportReady.value});
+watch(()=>[JSON.stringify(exportFilters.value),exportReady.value,auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>exporter.cancel(),{flush:'sync'});
+onUnmounted(()=>exporter.dispose());
 watch([type,status],refresh);
 watch(()=>[auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>{workspace.reset();void refresh();},{flush:'sync'});
 onMounted(refresh);onUnmounted(workspace.dispose);
@@ -52,4 +62,8 @@ button {height:40px;padding:0 14px;border:1px solid var(--color-control-border);
 .report-table-scroll {overflow-x:auto;margin-top:12px;}.report-table-scroll:focus-visible {outline:2px solid var(--color-primary);outline-offset:2px;}table {width:100%;border-collapse:collapse;font-size:13px;}th,td {padding:10px 12px;border-bottom:1px solid var(--color-border);text-align:left;}thead {background:var(--color-canvas);}tbody th {font-weight:500;overflow-wrap:anywhere;}.account-name {overflow-wrap:anywhere;max-width:360px;}.amount {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}.status-badge {display:inline-block;border-radius:4px;padding:3px 6px;font-size:11px;font-weight:600;}.status-active {color:#166534;background:#f0fdf4;}.status-inactive {color:#475569;background:#f1f5f9;}
 .report-pagination {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;font-size:13px;}.report-pagination div {display:flex;gap:8px;}
 @media(max-width:767px){.report-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.report-filters{grid-template-columns:1fr;}.report-panel{padding:16px;}.report-kpis strong{font-size:20px;}}
+
+.report-toolbar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.report-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:160px;white-space:nowrap;}
+.report-export-button :deep(svg) {width:16px;height:16px;flex:none;}
 </style>

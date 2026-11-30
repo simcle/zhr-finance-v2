@@ -1,6 +1,8 @@
 <template>
  <section class="allocation-movement-page" aria-labelledby="allocation-movement-title">
-  <header class="report-header"><div><h1 id="allocation-movement-title">Allocation Movement Report</h1><p>Pergerakan dana Allocation LEAF berdasarkan tanggal posting.</p></div><button v-if="permitted" type="button" :disabled="state.loading || state.catalogLoading" @click="refresh">Refresh</button></header>
+  <header class="report-header"><div><h1 id="allocation-movement-title">Allocation Movement Report</h1><p>Pergerakan dana Allocation LEAF berdasarkan tanggal posting.</p></div><div v-if="permitted" class="report-toolbar"><button type="button" :disabled="state.loading || state.catalogLoading" @click="refresh">Refresh</button><button type="button" class="report-export-button" :disabled="!exportReady || exportState.status==='preparing' || exportState.forbidden" :aria-busy="exportState.status==='preparing'" title="CSV menggunakan data saat diekspor dan dapat berbeda dari tampilan saat ini." @click="exporter.start()"><Download :size="16" aria-hidden="true" /><span>{{ exportState.status==='preparing' ? 'Preparing CSV...' : 'Export CSV' }}</span></button></div></header>
+        <p v-if="permitted && exportState.error" role="alert" class="report-notice report-error report-export-feedback">{{ exportState.error }}</p>
+        <p v-else-if="permitted && exportState.status==='complete'" role="status" class="sr-only">Unduhan CSV dimulai.</p>
   <p v-if="!permitted" role="alert" class="report-notice">Allocation Movement Report hanya tersedia untuk ADMIN dan FINANCE.</p>
   <template v-else>
    <section class="report-panel report-filters" aria-label="Filter laporan">
@@ -33,6 +35,8 @@
 <script setup>
 import {computed,reactive,ref,watch,onMounted,onUnmounted} from 'vue';
 import {useRouter,RouterLink} from 'vue-router';
+import {Download} from 'lucide-vue-next';
+import {initialReportExportState,createReportExportWorkspace,validReportExportFilters} from '../services/report-export.js';
 import {useAuthStore} from '../stores/auth.js';
 import AppSelect from '../components/ui/AppSelect.vue';
 import AppMonthPicker from '../components/ui/AppMonthPicker.vue';
@@ -57,6 +61,12 @@ const cards=computed(()=>{if(!state.data)return [];const t=state.data.totals;ret
  {label:'Reallocation Out',...t.reallocationOut,context:'Reallocation internal'},
  {label:'Net Allocation Movement',amount:t.netAllocationMovement,context:'Eksternal + Reallocation internal'}
  ];});
+const exportState=reactive(initialReportExportState());
+const exportFilters=computed(()=>({allocationId:state.selection,month:month.value}));
+const exportReady=computed(()=>permitted.value && !!state.data && !state.loading && !state.error && !state.catalogLoading && !state.catalogError && state.data.allocation.allocationId===state.selection && state.data.month===month.value && validReportExportFilters('allocation-movements',exportFilters.value));
+const exporter=createReportExportWorkspace({auth,router,state:exportState,report:'allocation-movements',filters:()=>exportFilters.value,available:()=>exportReady.value});
+watch(()=>[JSON.stringify(exportFilters.value),exportReady.value,auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>exporter.cancel(),{flush:'sync'});
+onUnmounted(()=>exporter.dispose());
 watch(month,()=>workspace.select({allocationId:state.selection,month:month.value}));
 watch(()=>[auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>{workspace.reset();void refresh();},{flush:'sync'});
 onMounted(refresh);onUnmounted(()=>workspace.dispose());
@@ -75,4 +85,8 @@ button {height:40px;padding:0 14px;border:1px solid var(--color-control-border);
 @media(max-width:767px){.report-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.report-filters{grid-template-columns:1fr;}.filter-period{justify-self:start;}.report-panel{padding:16px;}.report-kpis strong{font-size:20px;}}
 .filter-label,.report-filters :deep(.app-select-label){font-size:12px;line-height:16px;font-weight:500;color:#475569;margin:0 0 8px;}.catalog-feedback{grid-column:1 / -1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;}.catalog-feedback button{height:36px;font-size:12px;}.report-allocation{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;}.report-allocation p{width:100%;}.transaction-number{max-width:220px;white-space:nowrap;}.transaction-number a{display:block;width:clamp(120px,18vw,220px);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--color-primary);}.movement-type{white-space:nowrap;}.transaction-number a:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;}.status-out{background:#fff7ed;color:#9a3412;}.report-filters :deep(.month-trigger){width:100%;border-radius:5px;}.report-filters :deep(.month-trigger:focus-visible){border:2px solid var(--color-primary);padding-inline:11px;outline:none;box-shadow:none;}
 .report-allocation p{overflow-wrap:anywhere;}.report-filters :deep(.app-select-menu li > span){white-space:normal;overflow-wrap:anywhere;}
+
+.report-toolbar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.report-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:160px;white-space:nowrap;}
+.report-export-button :deep(svg) {width:16px;height:16px;flex:none;}
 </style>

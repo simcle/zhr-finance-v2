@@ -1,6 +1,8 @@
 <template>
  <section class="allocation-report-page" aria-labelledby="allocation-report-title">
-  <header class="report-header"><div><h1 id="allocation-report-title">Allocation Balance Report</h1><p>Posisi saldo terkini berdasarkan struktur Allocation.</p></div><button v-if="permitted" type="button" :disabled="state.loading" @click="workspace.refresh()">Refresh</button></header>
+  <header class="report-header"><div><h1 id="allocation-report-title">Allocation Balance Report</h1><p>Posisi saldo terkini berdasarkan struktur Allocation.</p></div><div v-if="permitted" class="report-toolbar"><button type="button" :disabled="state.loading" @click="workspace.refresh()">Refresh</button><button type="button" class="report-export-button" :disabled="!exportReady || exportState.status==='preparing' || exportState.forbidden" :aria-busy="exportState.status==='preparing'" title="CSV menggunakan data saat diekspor dan dapat berbeda dari tampilan saat ini." @click="exporter.start()"><Download :size="16" aria-hidden="true" /><span>{{ exportState.status==='preparing' ? 'Preparing CSV...' : 'Export CSV' }}</span></button></div></header>
+        <p v-if="permitted && exportState.error" role="alert" class="report-notice report-error report-export-feedback">{{ exportState.error }}</p>
+        <p v-else-if="permitted && exportState.status==='complete'" role="status" class="sr-only">Unduhan CSV dimulai.</p>
   <p v-if="!permitted" role="alert" class="report-notice">Allocation Balance Report hanya tersedia untuk ADMIN dan FINANCE.</p>
   <template v-else>
    <section class="report-panel report-filter" aria-label="Scope laporan"><AppSelect :model-value="state.selection" label="Allocation Scope" :options="scopeOptions" @update:model-value="workspace.select($event)" /></section>
@@ -28,6 +30,8 @@
 <script setup>
 import {computed,reactive,ref,watch,onMounted,onUnmounted} from 'vue';
 import {useRouter} from 'vue-router';
+import {Download} from 'lucide-vue-next';
+import {initialReportExportState,createReportExportWorkspace,validReportExportFilters} from '../services/report-export.js';
 import {useAuthStore} from '../stores/auth.js';
 import AppSelect from '../components/ui/AppSelect.vue';
 import {canReadAllocationReport,initialAllocationReportState,createAllocationReportWorkspace,allocationDisplayRows} from '../services/allocation-balance-report.js';
@@ -39,6 +43,12 @@ const scopeOptions=computed(()=>[{value:'',label:'All Allocations'},...allocatio
 const cards=computed(()=>state.data?[{label:'Total Allocation Balance',value:formatRupiah(state.data.totalLeafBalance)},{label:'Total GROUP',value:state.data.groupCount},{label:'Total LEAF',value:state.data.leafCount},{label:'Hierarchy Revision',value:state.data.hierarchyRevision}]:[]);
 const visibleNodes=computed(()=>allocationDisplayRows(state.data?.nodes??[],collapsed.value).filter(n=>!n.hidden));
 const toggle=id=>{const next=new Set(collapsed.value);if(next.has(id))next.delete(id);else next.add(id);collapsed.value=next;};
+const exportState=reactive(initialReportExportState());
+const exportFilters=computed(()=>({rootAllocationId:state.selection}));
+const exportReady=computed(()=>permitted.value && !!state.data && !state.loading && !state.error && state.data.scope.rootAllocationId===(state.selection||null) && validReportExportFilters('allocations',exportFilters.value));
+const exporter=createReportExportWorkspace({auth,router,state:exportState,report:'allocations',filters:()=>exportFilters.value,available:()=>exportReady.value});
+watch(()=>[JSON.stringify(exportFilters.value),exportReady.value,auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>exporter.cancel(),{flush:'sync'});
+onUnmounted(()=>exporter.dispose());
 watch(()=>state.data,()=>{collapsed.value=new Set();});
 watch(()=>[auth.sessionEpoch,auth.isAuthenticated,auth.user?.id,auth.user?.role],()=>{workspace.reset();void workspace.refresh();},{flush:'sync'});
 onMounted(workspace.refresh);onUnmounted(workspace.dispose);
@@ -55,4 +65,8 @@ button {height:40px;padding:0 14px;border:1px solid var(--color-control-border);
 .report-pagination {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;font-size:13px;}.report-pagination div {display:flex;gap:8px;}
 @media(max-width:767px){.report-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.report-filter{grid-template-columns:1fr;}.report-panel{padding:16px;}.report-kpis strong{font-size:20px;}}
 .report-filter{display:block;}.report-filter :deep(.app-select){max-width:600px;}.node-label{display:flex;gap:8px;align-items:center;min-width:0;}.node-name{overflow-wrap:anywhere;}.node-name small{display:block;color:var(--color-text-muted);font-weight:400;}.tree-toggle{height:28px;width:28px;flex:0 0 28px;padding:0;}.tree-toggle:focus-visible{padding:0;}.leaf-mark{width:28px;flex:0 0 28px;text-align:center;color:#94a3b8;}.kind-badge{font-size:11px;color:#64748b;}tr[data-kind="GROUP"]{background:#f8fafc;}tr[data-kind="GROUP"] .node-name{font-weight:600;}tbody th{width:65%;}
+
+.report-toolbar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.report-export-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:160px;white-space:nowrap;}
+.report-export-button :deep(svg) {width:16px;height:16px;flex:none;}
 </style>

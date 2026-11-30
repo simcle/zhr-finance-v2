@@ -1,3 +1,4 @@
+import * as reportExport from '../src/services/report-export.js';
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -24,7 +25,7 @@ async function view(options,run){
  const calls=[],catalogCalls=[],navigation=[];
  const auth=Vue.reactive({isAuthenticated:true,sessionEpoch:1,user:{id:'fixture-user',role:options.role??'ADMIN'},invalidateSession(){this.isAuthenticated=false;}});
  const component=new Function('imports',code)({
-  vue:Vue,'vue-router':{useRouter:()=>({replace:async r=>navigation.push(r)}),RouterLink:{props:['to'],setup:(p,{slots})=>()=>Vue.h('a',{href:'/transactions/'+p.to.params.id},slots.default())}},
+  '../services/report-export.js':reportExport,'lucide-vue-next':{Download:{setup:()=>()=>Vue.h('svg',{'aria-hidden':'true'})}},vue:Vue,'vue-router':{useRouter:()=>({replace:async r=>navigation.push(r)}),RouterLink:{props:['to'],setup:(p,{slots})=>()=>Vue.h('a',{href:'/transactions/'+p.to.params.id},slots.default())}},
   '../stores/auth.js':{useAuthStore:()=>auth},
   '../components/ui/AppSelect.vue':{default:{props:['modelValue','label','options','placeholder','disabled'],emits:['update:modelValue'],setup:(p,{emit})=>()=>Vue.h('div',{},[Vue.h('label',p.label),Vue.h('select',{'aria-label':p.label,'data-placeholder':p.placeholder,disabled:p.disabled,value:p.modelValue,onChange:e=>emit('update:modelValue',e.target.value)},p.options.map(o=>Vue.h('option',{value:o.value},o.label)))])}},
   '../components/ui/AppMonthPicker.vue':{default:{props:['modelValue','label'],emits:['update:modelValue'],setup:(p,{emit})=>()=>Vue.h('button',{'data-month':true,'aria-label':p.label,onClick:()=>emit('update:modelValue','2026-12')},p.modelValue)}},
