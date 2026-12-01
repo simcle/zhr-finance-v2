@@ -11,10 +11,18 @@ import {configuration,preflight,fingerprint} from './safety.mjs';
 import {declaredIndexes} from './indexes.mjs';
 import {validateConfiguration,verifyDeployment} from '../integration-support/allocation-admin-isolation.mjs';
 import {explainSummary} from './metrics.mjs';
-const send=message=>{if(process.connected)process.send(message);};
+export function createIpcSender(channel){
+ const pending=new Set();let firstError;
+ return{send(message){if(!channel.connected||typeof channel.send!=='function')return Promise.resolve(false);const promise=new Promise((resolve,reject)=>{try{channel.send(message,error=>error?reject(error):resolve(true));}catch(error){reject(error);}});pending.add(promise);promise.then(()=>pending.delete(promise),error=>{pending.delete(promise);firstError??=error;});return promise;},async flush(){while(pending.size)await Promise.all([...pending]);if(firstError)throw firstError;}};
+}
+const ipc=createIpcSender(process),send=message=>ipc.send(message);
 async function ownedJson(file){const s=await fs.lstat(file);assert.ok(s.isFile()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600);return JSON.parse(await fs.readFile(file,'utf8'));}
 export async function runWorker(){
- const settings=configuration();assert.equal(process.env.ZHR_MEMORY_OPT_IN,'RUN_ISOLATED_MEMORY_DIAGNOSTIC');const size=Number(process.env.ZHR_MEMORY_SIZE),spec=validateDiagnosticSize(size),mode=process.env.ZHR_MEMORY_MODE;assert.ok(['seed','api','verify'].includes(mode));
+ const settings=configuration();assert.equal(process.env.ZHR_MEMORY_OPT_IN,'RUN_ISOLATED_MEMORY_DIAGNOSTIC');const size=Number(process.env.ZHR_MEMORY_SIZE),mode=process.env.ZHR_MEMORY_MODE;assert.ok(['seed','api','verify'].includes(mode));
+ const candidateID=process.env.ZHR_CANDIDATE_ID;let candidate,experimentTools,workloadTools;
+ if(candidateID){assert.equal(process.env.ZHR_CANDIDATE_OPT_IN,'RUN_ISOLATED_INDEX_COMPARISON');experimentTools=await import('./candidate-experiments.mjs');workloadTools=await import('./candidate-workloads.mjs');candidate=experimentTools.experiment(candidateID);assert.equal(size,workloadTools.WORKLOADS[process.env.ZHR_CANDIDATE_WORKLOAD]?.entities);}
+ const spec=candidate?{accounts:size,nodes:size,monthly:workloadTools.WORKLOADS[process.env.ZHR_CANDIDATE_WORKLOAD].monthly,history:workloadTools.WORKLOADS[process.env.ZHR_CANDIDATE_WORKLOAD].history}:validateDiagnosticSize(size);
+ const profiles=candidate?['B','C']:['A','B'],suffix=p=>candidate?(p==='B'?'a':'b'):p.toLowerCase();
  const directory=path.resolve('infra/m033b/.local',settings.base),probe=new MemoryProbe(),als=new AsyncLocalStorage();
  let client,app,stopping=false,service,watchdog;const sessions=new Set(),cursors=new Set();
  const finishStats=()=>({sessions:sessions.size,cursors:cursors.size,slots:service?.capacity.users.size??0});
@@ -33,17 +41,24 @@ export async function runWorker(){
   }
   if(mode==='seed'){
    await fs.mkdir(directory,{mode:0o700});const disk=await fs.statfs(directory);assert.ok(disk.bavail*disk.bsize>=3*settings.limits.storageBytes);
-   probe.begin('fixture-generation');const {fixture,verifyFixture}=await import('./fixtures.mjs');let f=fixture(spec);
+   probe.begin('fixture-generation');const {fixture,verifyFixture}=await import('./fixtures.mjs');let f=candidate?workloadTools.candidateFixture(process.env.ZHR_CANDIDATE_WORKLOAD):fixture(spec);
    assert.ok(f.records<=settings.limits.records&&f.bytes<=settings.limits.storageBytes);probe.checkpoint('fixture-live',{records:f.records,bsonBytes:f.bytes});
-   probe.begin('fixture-validation');verifyFixture(f);const manifest=compactManifest(f);manifest.fixtureSHA256=createHash('sha256').update(BSON.EJSON.stringify(f.data)).digest('hex');manifest.base=settings.base;manifest.deploymentFingerprint=config.deployment.fingerprint;manifest.profiles={};
-   for(const profile of ['A','B']){
-    const db=client.db(settings.base+'_'+profile.toLowerCase());probe.begin('fixture-insertion-'+profile);
+   probe.begin('fixture-validation');if(candidate)workloadTools.verifyCandidateFixture(f);else verifyFixture(f);
+   if(candidate)f.data._candidate_write_probe=[];
+   const manifest=compactManifest(f);manifest.fixtureSHA256=createHash('sha256').update(BSON.EJSON.stringify(f.data)).digest('hex');manifest.base=settings.base;manifest.deploymentFingerprint=config.deployment.fingerprint;manifest.profiles={};
+   if(candidate&&process.env.ZHR_CANDIDATE_CUTOFF){const cutoff=new Date(process.env.ZHR_CANDIDATE_CUTOFF);assert.equal(cutoff.toISOString(),process.env.ZHR_CANDIDATE_CUTOFF);manifest.expected=f.expectedFor('2026-11',cutoff);manifest.accountRows=manifest.accountRows.filter(r=>new Date(r.postedAt)<cutoff);manifest.allocationRows=manifest.allocationRows.filter(r=>new Date(r.postedAt)<cutoff);manifest.cutoff=cutoff.toISOString();}
+   if(candidate){manifest.candidateID=candidateID;manifest.groupBalances=f.groupBalances;manifest.periodExpected=f.periodExpected;manifest.dimensions=f.dimensions;manifest.candidate=candidate;assert.ok(f.records+3000<=settings.limits.records);if(process.env.ZHR_CANDIDATE_NEGATIVE){manifest.negative=process.env.ZHR_CANDIDATE_NEGATIVE;experimentTools.corruptFixture(f,manifest.negative);}}
+   for(const profile of profiles){
+    const db=client.db(settings.base+'_'+suffix(profile));probe.begin('fixture-insertion-'+profile);
     for(const name of manifest.names){await db.createCollection(name);for(let i=0;i<f.data[name].length;i+=500)await db.collection(name).insertMany(f.data[name].slice(i,i+500),{ordered:true});}
-    probe.begin('index-setup-'+profile);if(profile==='B')for(const index of await declaredIndexes())await db.collection(index.collection).createIndex(index.key,index.options);
+    probe.begin('index-setup-'+profile);const declared=await declaredIndexes();if(candidate||profile==='B')for(const index of declared)await db.collection(index.collection).createIndex(index.key,index.options);
+    const candidateBuild=[];if(candidate&&profile==='C')for(const index of candidate.indexes){const at=performance.now();await db.collection(index.collection).createIndex(index.key,index.options);candidateBuild.push({index:index.options.name,ms:performance.now()-at});}
+    const writes=candidate&&!manifest.negative?await experimentTools.writeProbe(db,profile,candidate,declared):null;
     const indexes={};for(const name of manifest.names)indexes[name]=await db.collection(name).listIndexes().toArray();
-    if(profile==='A')for(const rows of Object.values(indexes))assert.deepEqual(rows.map(i=>i.name),['_id_']);
+    if(!candidate&&profile==='A')for(const rows of Object.values(indexes))assert.deepEqual(rows.map(i=>i.name),['_id_']);
     const storage=await db.command({dbStats:1});assert.ok(storage.storageSize+storage.indexSize<=settings.limits.storageBytes);
-    manifest.profiles[profile]={fingerprint:await fingerprint(db,manifest.names),indexes,storage:{data:storage.dataSize,storage:storage.storageSize,index:storage.indexSize}};
+    const targetStats=candidate?await db.command({collStats:candidate.indexes[0]?.collection??'allocation_ledgers'}):null;
+    manifest.profiles[profile]={fingerprint:await fingerprint(db,manifest.names),indexes,storage:{data:storage.dataSize,storage:storage.storageSize,index:storage.indexSize},...(candidate?{candidateBuild,writes,targetIndexSizes:targetStats.indexSizes}:{})};
    }
    await fs.writeFile(path.join(directory,'memory-scope.json'),JSON.stringify(manifest,null,2),{flag:'wx',mode:0o600});
    probe.begin('fixture-release');f=null;probe.checkpoint('fixture-reference-released');if(global.gc){global.gc();await new Promise(r=>setTimeout(r,100));probe.checkpoint('fixture-after-diagnostic-gc');}
@@ -51,15 +66,16 @@ export async function runWorker(){
   }else{
    const manifest=await ownedJson(path.join(directory,'memory-scope.json'));assert.equal(manifest.base,settings.base);assert.equal(manifest.deploymentFingerprint,config.deployment.fingerprint);assert.deepEqual(manifest.spec,spec);
    if(mode==='verify'){
-    probe.begin('read-only-recheck');for(const p of ['A','B'])assert.equal(await fingerprint(client.db(settings.base+'_'+p.toLowerCase()),manifest.names),manifest.profiles[p].fingerprint);send({type:'verified',readOnly:true});
+    probe.begin('read-only-recheck');for(const p of profiles)assert.equal(await fingerprint(client.db(settings.base+'_'+suffix(p)),manifest.names),manifest.profiles[p].fingerprint);send({type:'verified',readOnly:true});
    }else{
-    const profile=process.env.ZHR_MEMORY_INDEX;assert.ok(['A','B'].includes(profile));const dbName=settings.base+'_'+profile.toLowerCase(),db=client.db(dbName);
+    const profile=process.env.ZHR_MEMORY_INDEX;assert.ok(profiles.includes(profile));const dbName=settings.base+'_'+suffix(profile),db=client.db(dbName);
     const {createApp}=await import('../src/app.js');const {CashFlowReadRepository}=await import('../src/modules/reports/cash-flow-read-repository.js');const {AccountBalanceReadRepository}=await import('../src/modules/reports/account-balance-read-repository.js');const {AccountMovementReadRepository}=await import('../src/modules/reports/account-movement-read-repository.js');const {AllocationReportReadRepository}=await import('../src/modules/reports/allocation-report-read-repository.js');const {AllocationMovementReadRepository}=await import('../src/modules/reports/allocation-movement-read-repository.js');const {ReportExportService}=await import('../src/modules/reports/report-export-service.js');
     let firstCommands=null;const pendingCommands=new Map(),transactions=new Map();
     function point(label,detail){let memory;try{memory=probe.sample();}catch(error){fail(error);throw error;}const ctx=als.getStore();if(ctx){const prior=ctx.points.find(p=>p.label===label);if(prior){for(const[k,v]of Object.entries(memory))prior.memory[k]=Math.max(prior.memory[k],v);if(detail)prior.detail=detail;}else if(ctx.points.length<64)ctx.points.push({label,memory,detail});}return memory;}
     const scoped={startSession(){const s=client.startSession();sessions.add(s);const end=s.endSession.bind(s);s.endSession=async(...args)=>{try{return await end(...args);}finally{sessions.delete(s);}};return s;},db(name){assert.equal(name,dbName);return{collection(name){assert.ok(manifest.names.includes(name));const c=db.collection(name);return new Proxy(c,{get(target,key){
      if(key==='findOne')return async(...args)=>{point(name+':findOne-before');const row=await c.findOne(...args);point(name+':findOne-after');return row;};
      if(['find','aggregate'].includes(key))return(...args)=>{
+      if(key==='aggregate'&&candidate?.rewrite&&profile==='C')args[0]=experimentTools.rewriteMetadata(args[0]);
       const cursor=c[key](...args),ctx=als.getStore(),at=performance.now();cursors.add(cursor);cursor.once('close',()=>{cursors.delete(cursor);if(ctx)ctx.cursorMaxMS=Math.max(ctx.cursorMaxMS,performance.now()-at);});
       const next=cursor.next.bind(cursor);let count=0;cursor.next=async()=>{const row=await next();if(row&&++count%32===0)point(name+':'+key+'-stream',{rows:count});return row;};
       const array=cursor.toArray.bind(cursor);cursor.toArray=async()=>{point(name+':'+key+'-array-before');const rows=await array();point(name+':'+key+'-array-after',{rows:rows.length});return rows;};return cursor;
@@ -73,7 +89,7 @@ export async function runWorker(){
     });
     client.on('commandFailed',event=>{const item=pendingCommands.get(event.requestId);pendingCommands.delete(event.requestId);if(item&&[50,262].includes(event.failure?.code))item.ctx.queryTimeouts++;});
     probe.begin('api-initialization');
-    const args={client:scoped,databaseName:dbName,now:()=>new Date('2026-12-01T00:00:00Z')},repos={cashFlow:new CashFlowReadRepository(args),accountBalanceReport:new AccountBalanceReadRepository(args),accountMovements:new AccountMovementReadRepository(args),allocationReport:new AllocationReportReadRepository(args),allocationMovements:new AllocationMovementReadRepository(args)};
+    const args={client:scoped,databaseName:dbName,now:()=>new Date(candidate&&manifest.cutoff?manifest.cutoff:'2026-12-01T00:00:00Z')},repos={cashFlow:new CashFlowReadRepository(args),accountBalanceReport:new AccountBalanceReadRepository(args),accountMovements:new AccountMovementReadRepository(args),allocationReport:new AllocationReportReadRepository(args),allocationMovements:new AllocationMovementReadRepository(args)};
     for(const repo of Object.values(repos)){
      const read=repo.read.bind(repo);repo.read=async(...args)=>{point('repository-read-before');const data=await read(...args);point('repository-read-after',{rows:data.rows?.length??data.nodes?.length??data.daily?.length});return data;};
      const original=repo.readForExport.bind(repo);repo.readForExport=async(query,context)=>{const input=context.input.bind(context);context.input=row=>{const ctx=als.getStore();if(ctx)ctx.projectedInputBytes+=BSON.calculateObjectSize(row);return input(row);};point('csv-source-before');const data=await original(query,context);point('csv-source-live',{rows:data.rows?.length??data.nodes?.length??data.daily?.length});return data;};
@@ -92,6 +108,15 @@ export async function runWorker(){
       if(message.kind==='phase'){probe.begin(message.name);send({type:'ack',id:message.id,memory:process.memoryUsage()});}
       else if(message.kind==='checkpoint'){probe.checkpoint(message.label);send({type:'ack',id:message.id,memory:process.memoryUsage()});}
       else if(message.kind==='gc'){if(global.gc)global.gc();send({type:'ack',id:message.id,memory:probe.checkpoint('post-idle-diagnostic-gc')});}
+      else if(message.kind==='query'&&candidate){
+       const q=experimentTools.targetQuery(candidateID,message.month,args.now()),ctx={points:[],commands:[],capture:false,transactionMS:[],cursorMaxMS:0,getMore:0,batchCount:0,batchRows:0,maxBatchRows:0,maxBatchBytes:0,queryTimeouts:0,projectedInputBytes:0};
+       const {reportSnapshot}=await import('../src/modules/reports/report-export-budget.js');const at=performance.now();
+       const rows=await als.run(ctx,()=>reportSnapshot(scoped,null,session=>scoped.db(dbName).collection(q.collection).aggregate(q.pipeline,{session,maxTimeMS:5000,allowDiskUse:false,batchSize:100}).toArray()));const ms=performance.now()-at;
+       const hash=createHash('sha256').update(JSON.stringify(experimentTools.canonicalQueryRows(rows))).digest('hex');
+       let explanation;
+       if(message.explain){const pipeline=profile==='C'&&candidate.rewrite?experimentTools.rewriteMetadata(q.pipeline):q.pipeline;const raw=await db.collection(q.collection).aggregate(pipeline,{maxTimeMS:5000,allowDiskUse:false}).explain('executionStats');explanation=experimentTools.explainEvidence(raw);await fs.writeFile(path.join(directory,process.env.ZHR_MEMORY_JOB+'-target-explain.json'),BSON.EJSON.stringify(raw,null,2),{mode:0o600});}
+       send({type:'ack',id:message.id,ms,rows:rows.length,hash,metrics:ctx,...(explanation?{explain:explanation}:{})});
+      }
       else if(message.kind==='explain'){
        probe.begin('explain-separate');const explain=[];
        for(const [i,read]of(firstCommands??[]).entries()){const command={...read};for(const key of ['lsid','txnNumber','autocommit','startTransaction','readConcern','$db','$clusterTime'])delete command[key];command.maxTimeMS=5000;const raw=await db.command({explain:command,verbosity:'executionStats'},{maxTimeMS:6000});explain.push(explainSummary(raw));await fs.writeFile(path.join(directory,process.env.ZHR_MEMORY_JOB+'-explain-'+i+'.json'),BSON.EJSON.stringify(raw,null,2),{mode:0o600});}
@@ -107,7 +132,7 @@ export async function runWorker(){
  }catch(error){fail(error);process.exitCode=1;}
  finally{
   clearInterval(watchdog);try{probe.begin('cleanup');}catch{probe.end();}await client?.close();if(app)await app.close();probe.close();const resources=finishStats();if(Object.values(resources).some(v=>v!==0))process.exitCode=1;
-  send({type:'done',status:process.exitCode?'stopped':'passed',memory:probe.report(),resources});if(process.connected)process.disconnect();
+  send({type:'done',status:process.exitCode?'stopped':'passed',memory:probe.report(),resources});try{await ipc.flush();}catch{process.exitCode=1;}if(process.connected)process.disconnect();
  }
 }
 function oidForUser(n){return n.toString(16).padStart(24,'0');}
