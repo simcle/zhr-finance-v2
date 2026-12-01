@@ -41,6 +41,12 @@ export function parseAllocationMovementQuery(query = {}) {
 // Related entries are bounded: one per LEAF/transaction, or exactly two for a reallocation.
 export function allocationMovementPipeline(allocationId) {
     const selected = new ObjectId(allocationId);
+    const ownerLookup=(field,as)=>({ $lookup:{ from:'allocations',localField:'parent.'+field,foreignField:'_id',
+        let:{ type:{ $arrayElemAt:['$parent.type',0] } },pipeline:[
+            { $match:{ $expr:{ $eq:['$$type','ALLOCATION_REALLOCATION'] } } },
+            { $limit:2 },
+            { $project:{ name:1,nodeKind:1,parentId:1,status:1 } }
+        ],as } });
     return [
         { $match:{ allocationId:selected } },
         { $lookup:{ from:'financial_transactions', localField:'transactionId', foreignField:'_id', pipeline:[{ $project:{ transactionNo:1,type:1,status:1,postedAt:1,amount:1,allocationId:1,sourceAllocationId:1,destinationAllocationId:1 } }], as:'parent' } },
@@ -48,10 +54,12 @@ export function allocationMovementPipeline(allocationId) {
             { $match:{ $expr:{ $or:[{ $eq:['$allocationId',selected] },{ $eq:['$$type','ALLOCATION_REALLOCATION'] }] } } },
             { $limit:3 }, { $project:fields }
         ], as:'ledgers' } },
-        { $lookup:{ from:'allocations',let:{ type:{ $arrayElemAt:['$parent.type',0] },source:{ $arrayElemAt:['$parent.sourceAllocationId',0] },destination:{ $arrayElemAt:['$parent.destinationAllocationId',0] } },pipeline:[
-            { $match:{ $expr:{ $and:[{ $eq:['$$type','ALLOCATION_REALLOCATION'] },{ $in:['$_id',['$$source','$$destination']] }] } } },
-            { $limit:3 },{ $project:{ name:1,nodeKind:1,parentId:1,status:1 } }
-        ],as:'allocations' } },
+        ownerLookup('sourceAllocationId','sourceMetadata'),
+        ownerLookup('destinationAllocationId','destinationMetadata'),
+        // Keep duplicates visible to strict cardinality/identity checks. A malformed
+        // array owner may join several nodes; it must never become a valid scalar ID.
+        { $set:{ allocations:{ $concatArrays:['$sourceMetadata','$destinationMetadata'] } } },
+        { $unset:['sourceMetadata','destinationMetadata'] },
         { $sort:{ 'parent.postedAt':-1,'parent._id':-1,_id:-1 } },
         { $project:{ parent:1,ledgers:1,allocations:1 } }
     ];
@@ -72,10 +80,15 @@ export function allocationMovementMissingPipeline(parsed, cutoff) {
 }
 
 export function validateAllocationMovementLeaf(allocation, allocationId) {
-    if (id(allocation._id) !== allocationId || !Object.values(ALLOCATION_STATUS).includes(allocation.status)) fail();
+    if (!allocation || id(allocation._id) !== allocationId || !Object.values(ALLOCATION_STATUS).includes(allocation.status)) fail();
     try { normalizeCreateAllocationNode({ name:allocation.name,nodeKind:allocation.nodeKind,parentId:allocation.parentId }); } catch { fail(); }
     if (allocation.nodeKind === 'GROUP') throw new AllocationMovementTargetError('Select one Allocation LEAF; GROUP movement reports are not supported.');
     return { allocationId,parentId:id(allocation.parentId),name:allocation.name,nodeKind:'LEAF',status:allocation.status };
+}
+
+function validateImmediateParent(leaf,parent) {
+    if (!parent || id(parent._id) !== id(leaf.parentId) || parent.nodeKind !== 'GROUP' || !Object.values(ALLOCATION_STATUS).includes(parent.status)) fail();
+    try { normalizeCreateAllocationNode({ name:parent.name,nodeKind:parent.nodeKind,parentId:parent.parentId }); } catch { fail(); }
 }
 
 function validateLedger(row, transaction) {
@@ -156,24 +169,38 @@ export class AllocationMovementReadRepository {
             if (!allocation) throw new AllocationMovementNotFoundError();
             validateAllocationMovementLeaf(allocation,parsed.allocationId);
             const parent=await reportWait(context,this.allocations.findOne({ _id:allocation.parentId },{ ...options,projection }));
-            if (!parent || parent.nodeKind !== 'GROUP' || id(parent._id) !== id(allocation.parentId) || !Object.values(ALLOCATION_STATUS).includes(parent.status)) fail();
-            try { normalizeCreateAllocationNode({ name:parent.name,nodeKind:parent.nodeKind,parentId:parent.parentId }); } catch { fail(); }
+            validateImmediateParent(allocation,parent);
             if (await reportWait(context,this.allocations.findOne({ parentId:allocation._id },{ ...options,projection:{ _id:1 } }))) fail();
             if(context){context.input(allocation);context.input(parent);await boundedRead(this.ledgers.find({allocationId:allocation._id},{...options,projection:{_id:1}}).limit(EXPORT_MAX_ROWS+1),context,EXPORT_MAX_ROWS,false);}
             const probe=this.transactions.aggregate(allocationMovementMissingPipeline(parsed,cutoff),{ ...options,allowDiskUse:false });
             const invalid=context?await boundedRead(probe,context,1):await probe.toArray();
             if(invalid.length)fail();
             const cursor=this.ledgers.aggregate(allocationMovementPipeline(parsed.allocationId),{ ...options,allowDiskUse:false,batchSize:100 });
+            let lastOwnerParent=null;
+            const validateOwnerParent=async leaf => {
+                // Constant retention, local to this transaction callback (also on retry).
+                // Reuse immutable snapshot metadata without a growing/request-global map.
+                if (id(leaf.parentId) === id(parent._id)) return;
+                if (lastOwnerParent && id(leaf.parentId) === id(lastOwnerParent._id)) return;
+                const ownerParent=await reportWait(context,this.allocations.findOne({ _id:leaf.parentId },{ ...options,projection }));
+                validateImmediateParent(leaf,ownerParent);
+                if(context)context.input(ownerParent);
+                lastOwnerParent=ownerParent;
+            };
             async function* transactions() {
                 for await (const envelope of (context?exportRows(cursor,context):cursor)) {
                     if (!Array.isArray(envelope.parent) || envelope.parent.length !== 1) fail();
                     const transaction=envelope.parent[0];
+                    if (!transaction || typeof transaction !== 'object' || Array.isArray(transaction)) fail();
                     if (transaction.type === 'ALLOCATION_REALLOCATION') {
+                        const source=id(transaction.sourceAllocationId),destination=id(transaction.destinationAllocationId);
+                        if(source===destination)fail();
                         if (!Array.isArray(envelope.allocations) || envelope.allocations.length !== 2) fail();
-                        for (const owner of [id(transaction.sourceAllocationId),id(transaction.destinationAllocationId)]) {
-                            const matches=envelope.allocations.filter(node => id(node._id) === owner);
+                        for (const owner of [source,destination]) {
+                            const matches=envelope.allocations.filter(node => id(node?._id) === owner);
                             if (matches.length !== 1) fail();
                             try { validateAllocationMovementLeaf(matches[0],owner); } catch { fail(); }
+                            await validateOwnerParent(matches[0]);
                         }
                     }
                     yield { ...transaction,ledgers:envelope.ledgers };

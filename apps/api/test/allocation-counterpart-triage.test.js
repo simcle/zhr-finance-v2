@@ -18,7 +18,7 @@ test('Unknown-parent reproduction changes only counterpart current metadata',()=
     assert.equal(broken.allocations[2].parentId.toHexString(),oid(IDS.unknown).toHexString());
     assert.ok(!broken.allocations.some(n=>n._id.equals(oid(IDS.unknown))));
 });
-test('Current LEAF shape validator accepts unresolved but well-formed parent; not a fix expectation',()=>{
+test('LEAF shape parsing does not replace snapshot parent resolution',()=>{
     const f=scenario('unknown-counterpart-parent').data;
     assert.equal(validateAllocationMovementLeaf(f.allocations[2],oid(IDS.destination).toHexString()).parentId,oid(IDS.unknown).toHexString());
     assert.equal(scenario('unknown-counterpart-parent').expectedAfterFix,500);

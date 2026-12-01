@@ -1,6 +1,6 @@
 # Allocation counterpart-parent integrity triage — Phase 6D.2B3.1
 
-Baseline: `main`, `a6ae92f3fd13de2c4fdc18cf3f2e6c17f2eb2516`, initially clean. **Triage only: the defect remains OPEN. No production fix or metadata rewrite was implemented.**
+Historical triage baseline: `main`, `a6ae92f3fd13de2c4fdc18cf3f2e6c17f2eb2516`, initially clean. The observations and counts below describe B3.1 before its correction. **B3.2 update: the immediate-parent defect is fixed in the current read-side implementation and verified in isolated correctness tests; no production deployment or financial repair was performed.** See [B3.2 implementation and verification](allocation-movement-integrity-optimization.md) for corrected behavior and separate optimization evidence. Historical buggy-success observations below are retained for provenance, not as the current contract.
 
 The reproduced defect is a missing **current hierarchy-parent validation**, not a mismatched financial parent transaction. A Reallocation counterpart LEAF with a well-formed but unresolved `parentId` is accepted when reporting the other LEAF. Both JSON and CSV succeed, although selecting the corrupt LEAF itself and requesting the global Allocation Balance report fail. The reproduced monetary totals and ledger transitions remain correct; no financial loss, incorrect balances or exploit through a supported write API was demonstrated.
 

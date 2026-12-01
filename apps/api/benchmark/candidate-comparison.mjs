@@ -15,8 +15,10 @@ assert.ok(settings.limits.rssBytes<=MEMORY_LIMITS.hardRSS);const samples=Number(
 const negative=process.env.ZHR_CANDIDATE_NEGATIVE,rounds=negative?1:2,perRound=negative?0:samples/rounds,apiSamples=Number(process.env.ZHR_CANDIDATE_HTTP_SAMPLES??samples);assert.ok(Number.isInteger(apiSamples)&&apiSamples>=0&&apiSamples<=samples&&apiSamples%2===0);
 const env={...process.env,NODE_ENV:'test',ZHR_MEMORY_OPT_IN:'RUN_ISOLATED_MEMORY_DIAGNOSTIC',ZHR_MEMORY_SIZE:String(WORKLOADS[workload].entities)},directory=path.resolve('infra/m033b/.local',settings.base),probe=new MemoryProbe(),children=new Set();
 let client,manifest,serial=0,stopped;
-const evidence={kind:'candidate-index-comparison-v1',baseline:'bf2247f8707eaaee09c3ddd0a7768963f396f233',candidateID,candidate:e,workload,negative:negative??null,cutoff:process.env.ZHR_CANDIDATE_CUTOFF??null,settings:{samples,apiSamples,rounds},limits:MEMORY_LIMITS,host:hostResources(),series:[],status:'incomplete',sourceHashes:{}};
+if(process.env.ZHR_METADATA_CORRECTED_COMPARE)assert.equal(process.env.ZHR_METADATA_CORRECTED_COMPARE,'COMPARE_CORRECTED_METADATA');const correctedMetadata=process.env.ZHR_METADATA_CORRECTED_COMPARE==='COMPARE_CORRECTED_METADATA';if(correctedMetadata)assert.equal(candidateID,'metadata');
+const evidence={correctedMetadataComparison:correctedMetadata,kind:'candidate-index-comparison-v1',baseline:correctedMetadata?'7ce30ff9df922be7f746b67d360a8a1a51b1ae6d':'bf2247f8707eaaee09c3ddd0a7768963f396f233',candidateID,candidate:e,workload,negative:negative??null,cutoff:process.env.ZHR_CANDIDATE_CUTOFF??null,settings:{samples,apiSamples,rounds},limits:MEMORY_LIMITS,host:hostResources(),series:[],status:'incomplete',sourceHashes:{}};
 for(const file of ['candidate-comparison.mjs','candidate-experiments.mjs','candidate-workloads.mjs','memory-worker.mjs','memory-support.mjs'])evidence.sourceHashes[file]=createHash('sha256').update(await fs.readFile(path.join(import.meta.dirname,file))).digest('hex');
+evidence.sourceHashes['apps/api/src/modules/reports/allocation-movement-read-repository.js']=createHash('sha256').update(await fs.readFile('apps/api/src/modules/reports/allocation-movement-read-repository.js')).digest('hex');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});promise.catch(()=>{});return{resolve,reject,promise};};
 function spawn(mode,profile,round=0){
  const child=fork(path.join(import.meta.dirname,'memory-worker.mjs'),[],{env:{...env,ZHR_MEMORY_MODE:mode,ZHR_MEMORY_INDEX:profile??'',ZHR_MEMORY_JOB:[candidateID,workload,profile,round].filter(x=>x!==undefined).join('-')},execArgv:['--expose-gc'],stdio:['ignore','ignore','pipe','ipc']});children.add(child);const ready=deferred(),done=deferred(),controls=new Map(),waiting=new Map(),buffered=new Map();let n=0,osPeak=0,stop;
@@ -46,11 +48,11 @@ async function series(profile,round){
    await worker.control('phase',{name:'financial-controls'});for(const report of Object.keys(QUERIES))for(const csv of [false,true]){const r=await request(report,csv);hashes[report+(csv?'.csv':'.json')]=r.hash;}
    if(e.query==='cash-flow')for(const month of ['2026-10','2026-08'])for(const csv of [false,true]){const r=await request(e.target,csv,900001,month);hashes[month+(csv?'.csv':'.json')]=r.hash;}
   }else{
-   await worker.control('phase',{name:'negative-equivalence'});const allowed=negative==='unknown-counterpart-parent';const report=negative==='duplicate-physical-entry'?'account-movements':'allocation-movements';
-   for(const csv of [false,true]){const r=await request(report,csv,900001,'2026-11',allowed?200:500);hashes['negative'+(csv?'.csv':'.json')]=allowed?r.hash:r.code;}
+   await worker.control('phase',{name:'negative-equivalence'});const report=negative==='duplicate-physical-entry'?'account-movements':'allocation-movements';
+   for(const csv of [false,true]){const r=await request(report,csv,900001,'2026-11',500);hashes['negative'+(csv?'.csv':'.json')]=r.code;}
    const q=await worker.control('query',{explain:true});queryRows.push({month:'2026-11',ms:q.ms,rows:q.rows,hash:q.hash,timeout:q.metrics.queryTimeouts,explain:q.explain});
   }
-  await worker.control('phase',{name:'rbac'});for(const csv of [false,true])for(const user of [900003,900004,null]){const report=negative==='duplicate-physical-entry'?'account-movements':e.target,status=user===900003&&negative&&negative!=='unknown-counterpart-parent'?500:undefined;await request(report,csv,user,'2026-11',status);rbac++;}
+  await worker.control('phase',{name:'rbac'});for(const csv of [false,true])for(const user of [900003,900004,null]){const report=negative==='duplicate-physical-entry'?'account-movements':e.target,status=user===900003&&negative?500:undefined;await request(report,csv,user,'2026-11',status);rbac++;}
   await worker.control('phase',{name:'idle-natural'});await new Promise(r=>setTimeout(r,200));const done=await worker.finish();assert.equal(done.status,'passed');assert.deepEqual(done.resources,{sessions:0,cursors:0,slots:0});return{profile,round,queryRows,httpRows,hashes,rbac,memory:done.memory,osPeak:done.osPeak,cleanup:done.resources,mongoBefore,mongoAfter:await mongo()};
  }catch(error){await worker.finish().catch(()=>{});throw error;}
 }

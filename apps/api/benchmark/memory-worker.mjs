@@ -75,7 +75,7 @@ export async function runWorker(){
     const scoped={startSession(){const s=client.startSession();sessions.add(s);const end=s.endSession.bind(s);s.endSession=async(...args)=>{try{return await end(...args);}finally{sessions.delete(s);}};return s;},db(name){assert.equal(name,dbName);return{collection(name){assert.ok(manifest.names.includes(name));const c=db.collection(name);return new Proxy(c,{get(target,key){
      if(key==='findOne')return async(...args)=>{point(name+':findOne-before');const row=await c.findOne(...args);point(name+':findOne-after');return row;};
      if(['find','aggregate'].includes(key))return(...args)=>{
-      if(key==='aggregate'&&candidate?.rewrite&&profile==='C')args[0]=experimentTools.rewriteMetadata(args[0]);
+      if(key==='aggregate'&&candidate?.rewrite)args[0]=process.env.ZHR_METADATA_CORRECTED_COMPARE==='COMPARE_CORRECTED_METADATA'?experimentTools.correctedMetadataComparison(args[0],profile):profile==='C'?experimentTools.rewriteMetadata(args[0]):args[0];
       const cursor=c[key](...args),ctx=als.getStore(),at=performance.now();cursors.add(cursor);cursor.once('close',()=>{cursors.delete(cursor);if(ctx)ctx.cursorMaxMS=Math.max(ctx.cursorMaxMS,performance.now()-at);});
       const next=cursor.next.bind(cursor);let count=0;cursor.next=async()=>{const row=await next();if(row&&++count%32===0)point(name+':'+key+'-stream',{rows:count});return row;};
       const array=cursor.toArray.bind(cursor);cursor.toArray=async()=>{point(name+':'+key+'-array-before');const rows=await array();point(name+':'+key+'-array-after',{rows:rows.length});return rows;};return cursor;
@@ -114,7 +114,7 @@ export async function runWorker(){
        const rows=await als.run(ctx,()=>reportSnapshot(scoped,null,session=>scoped.db(dbName).collection(q.collection).aggregate(q.pipeline,{session,maxTimeMS:5000,allowDiskUse:false,batchSize:100}).toArray()));const ms=performance.now()-at;
        const hash=createHash('sha256').update(JSON.stringify(experimentTools.canonicalQueryRows(rows))).digest('hex');
        let explanation;
-       if(message.explain){const pipeline=profile==='C'&&candidate.rewrite?experimentTools.rewriteMetadata(q.pipeline):q.pipeline;const raw=await db.collection(q.collection).aggregate(pipeline,{maxTimeMS:5000,allowDiskUse:false}).explain('executionStats');explanation=experimentTools.explainEvidence(raw);await fs.writeFile(path.join(directory,process.env.ZHR_MEMORY_JOB+'-target-explain.json'),BSON.EJSON.stringify(raw,null,2),{mode:0o600});}
+       if(message.explain){const pipeline=candidate.rewrite&&process.env.ZHR_METADATA_CORRECTED_COMPARE==='COMPARE_CORRECTED_METADATA'?experimentTools.correctedMetadataComparison(q.pipeline,profile):profile==='C'&&candidate.rewrite?experimentTools.rewriteMetadata(q.pipeline):q.pipeline;const raw=await db.collection(q.collection).aggregate(pipeline,{maxTimeMS:5000,allowDiskUse:false}).explain('executionStats');explanation=experimentTools.explainEvidence(raw);await fs.writeFile(path.join(directory,process.env.ZHR_MEMORY_JOB+'-target-explain.json'),BSON.EJSON.stringify(raw,null,2),{mode:0o600});}
        send({type:'ack',id:message.id,ms,rows:rows.length,hash,metrics:ctx,...(explanation?{explain:explanation}:{})});
       }
       else if(message.kind==='explain'){

@@ -31,6 +31,17 @@ export function rewriteMetadata(pipeline){
   return[lookup('sourceAllocationId','__candidateSource'),lookup('destinationAllocationId','__candidateDestination'),{$set:{allocations:{$setUnion:['$__candidateSource','$__candidateDestination']}}},{$unset:['__candidateSource','__candidateDestination']}];
  });
 }
+// B3 comparison only: restore the exact pre-optimization owner join while using
+// the current corrected repository validator. All other pipeline stages stay intact.
+export function correlatedMetadata(pipeline){
+ if(pipeline.some(s=>s.$lookup?.as==='allocations'))return pipeline;
+ const first=pipeline.findIndex(s=>s.$lookup?.as==='sourceMetadata');
+ if(first<0)return pipeline;
+ const projection=pipeline[first].$lookup.pipeline.find(s=>s.$project).$project;
+ const legacy={$lookup:{from:'allocations',let:{type:{$arrayElemAt:['$parent.type',0]},source:{$arrayElemAt:['$parent.sourceAllocationId',0]},destination:{$arrayElemAt:['$parent.destinationAllocationId',0]}},pipeline:[{$match:{$expr:{$and:[{$eq:['$$type','ALLOCATION_REALLOCATION']},{$in:['$_id',['$$source','$$destination']]}]}}},{$limit:3},{$project:projection}],as:'allocations'}};
+ return [...pipeline.slice(0,first),legacy,...pipeline.slice(first+4)];
+}
+export function correctedMetadataComparison(pipeline,profile){return profile==='B'?correlatedMetadata(pipeline):pipeline;}
 export function targetQuery(id,month='2026-11',cutoff=new Date('2026-12-01T00:00:00Z')){
  const e=experiment(id);
  if(e.query==='cash-flow')return{collection:'financial_transactions',pipeline:cashFlowPipeline(parseCashFlowQuery({month}),cutoff)};

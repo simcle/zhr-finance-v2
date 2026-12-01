@@ -58,15 +58,15 @@ const historical=f=>{
     for(const row of [...f.allocation_ledgers,...f.physical_account_ledgers])row.createdAt=new Date('2026-10-02T00:00:00Z');
 };
 
-// These assert CURRENT behavior; expectedAfterFix is a proposal, not an implemented validator.
+// Corrected fail-closed expectations. observedBeforeFix preserves the accepted triage reproduction.
 export const TRIAGE_CASES = [
     {name:'valid',current:200,mutate:()=>{}},
-    {name:'unknown-counterpart-parent',current:200,expectedAfterFix:500,mutate:gap},
+    {name:'unknown-counterpart-parent',current:500,observedBeforeFix:200,expectedAfterFix:500,mutate:gap},
     {name:'missing-counterpart-metadata',current:500,mutate:f=>{f.allocations=f.allocations.filter(n=>!n._id.equals(oid(IDS.destination)));}},
     {name:'missing-counterpart-ledger',current:500,mutate:f=>{f.allocation_ledgers=f.allocation_ledgers.filter(l=>!l._id.equals(counterpart(f)._id));}},
     {name:'missing-selected-parent',current:500,mutate:f=>{f.allocations=f.allocations.filter(n=>!n._id.equals(oid(IDS.group)));}},
-    {name:'counterpart-parent-is-leaf',current:200,expectedAfterFix:500,mutate:f=>{f.allocations.push(node(IDS.other,'LEAF',IDS.group));dest(f).parentId=oid(IDS.other);}},
-    {name:'counterpart-parent-invalid-status',current:200,expectedAfterFix:500,mutate:f=>{f.allocations.push(node(IDS.other,'GROUP',IDS.group,'INVALID'));dest(f).parentId=oid(IDS.other);}},
+    {name:'counterpart-parent-is-leaf',current:500,observedBeforeFix:200,expectedAfterFix:500,mutate:f=>{f.allocations.push(node(IDS.other,'LEAF',IDS.group));dest(f).parentId=oid(IDS.other);}},
+    {name:'counterpart-parent-invalid-status',current:500,observedBeforeFix:200,expectedAfterFix:500,mutate:f=>{f.allocations.push(node(IDS.other,'GROUP',IDS.group,'INVALID'));dest(f).parentId=oid(IDS.other);}},
     {name:'counterpart-root-leaf',current:500,mutate:f=>{dest(f).parentId=null;}},
     {name:'incorrect-source',current:500,mutate:f=>{f.allocations.push(node(IDS.other,'LEAF',IDS.group));ar(f).sourceAllocationId=oid(IDS.other);}},
     {name:'incorrect-destination',current:500,mutate:f=>{f.allocations.push(node(IDS.other,'LEAF',IDS.group));ar(f).destinationAllocationId=oid(IDS.other);}},
@@ -76,8 +76,9 @@ export const TRIAGE_CASES = [
     {name:'duplicate-counterpart',current:500,mutate:f=>{f.allocation_ledgers.push({...clone(counterpart(f)),_id:oid(107),entryNo:3,sequence:2});}},
     {name:'orphan-parent-transaction',current:500,mutate:f=>{f.financial_transactions=f.financial_transactions.filter(t=>!t._id.equals(oid(IDS.reallocation)));}},
     {name:'invalid-parent-transaction-type',current:500,mutate:f=>{ar(f).type='UNSUPPORTED';}},
-    {name:'gap-outside-month',current:200,expectedAfterFix:500,mutate:f=>{historical(f);gap(f);}},
-    {name:'gap-outside-page',current:200,expectedAfterFix:500,mutate:f=>{laterCredit(f);gap(f);}},
+    {name:'gap-outside-month',current:500,observedBeforeFix:200,expectedAfterFix:500,mutate:f=>{historical(f);gap(f);}},
+    {name:'gap-outside-page',current:500,observedBeforeFix:200,expectedAfterFix:500,mutate:f=>{laterCredit(f);gap(f);}},
+    {name:'valid-outside-page',current:200,mutate:laterCredit},
     {name:'wrong-amount-outside-month',current:500,mutate:f=>{historical(f);wrongAmount(f);}},
     {name:'wrong-amount-outside-page',current:500,mutate:f=>{laterCredit(f);wrongAmount(f);}},
     {name:'valid-history-outside-month',current:200,mutate:historical},
@@ -86,6 +87,15 @@ export const TRIAGE_CASES = [
     {name:'sequence-gap-is-not-parent-gap',current:200,mutate:f=>{counterpart(f).sequence=5;}},
     {name:'invalid-balance-transition',current:500,mutate:f=>{counterpart(f).balanceAfter=41;}},
     {name:'unrelated-global-parent-gap',current:200,mutate:f=>{f.allocations.push(node(IDS.other,'LEAF',IDS.unknown));}},
+    {name:'missing-parent-reference',current:500,mutate:f=>{delete dest(f).parentId;}},
+    {name:'malformed-parent-reference',current:500,mutate:f=>{dest(f).parentId=[oid(IDS.group)];}},
+    {name:'counterpart-invalid-name',current:500,mutate:f=>{dest(f).name='';}},
+    {name:'counterpart-invalid-status',current:500,mutate:f=>{dest(f).status='INVALID';}},
+    {name:'counterpart-parent-invalid-shape',current:500,mutate:f=>{f.allocations.push({...node(IDS.other,'GROUP',IDS.group),name:''});dest(f).parentId=oid(IDS.other);}},
+    {name:'valid-different-parent',current:200,mutate:f=>{f.allocations.push(node(IDS.other,'GROUP',IDS.group));dest(f).parentId=oid(IDS.other);}},
+    {name:'same-reallocation-owner',current:500,mutate:f=>{ar(f).destinationAllocationId=ar(f).sourceAllocationId;}},
+    ...[null,'malformed',{id:'malformed'}].map((value,i)=>({name:'malformed-source-'+i,current:500,mutate:f=>{ar(f).sourceAllocationId=value;}})),
+    {name:'missing-source-reference',current:500,mutate:f=>{delete ar(f).sourceAllocationId;}},
     {name:'malformed-source-array',current:500,mutate:f=>{ar(f).sourceAllocationId=[oid(IDS.source)];}}
 ];
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {MongoClient, BSON} from 'mongodb';
 import {configuration, preflight, fingerprint} from '../benchmark/safety.mjs';
-import {rewriteMetadata} from '../benchmark/candidate-experiments.mjs';
+import {rewriteMetadata,correlatedMetadata} from '../benchmark/candidate-experiments.mjs';
 import {IDS, oid, NOW, TRIAGE_CASES, scenario} from '../integration-support/allocation-counterpart-triage-fixtures.mjs';
 import {AllocationMovementReadRepository,allocationMovementPipeline} from '../src/modules/reports/allocation-movement-read-repository.js';
 import {AllocationReportReadRepository} from '../src/modules/reports/allocation-report-read-repository.js';
@@ -23,9 +23,9 @@ const settings=configuration(), directory=path.resolve('infra/m033b/.local',sett
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const identities=events=>events.filter(e=>['find','aggregate','getMore'].includes(e.name));
 
-test('Isolated current-behavior counterpart-parent triage (not a fixed regression)', async t => {
+test('Isolated corrected counterpart-parent integrity and lookup equivalence', async t => {
     const client=new MongoClient(settings.uri,{directConnection:true,serverSelectionTimeoutMS:3000,socketTimeoutMS:6000,monitorCommands:true});
-    const evidence={baseline:'a6ae92f3fd13de2c4fdc18cf3f2e6c17f2eb2516',kind:'counterpart-parent-triage',status:'incomplete',cases:[],sourceHashes:{}};
+    const evidence={baseline:'7ce30ff9df922be7f746b67d360a8a1a51b1ae6d',kind:'counterpart-parent-triage',status:'incomplete',cases:[],sourceHashes:{}};
     let capturing=false, events=[], currentDatabase, passed=0;
     client.on('commandStarted',e=>{if(capturing&&e.databaseName===currentDatabase)events.push({name:e.commandName,command:e.command});});
     const names=TRIAGE_CASES.map((_,i)=>settings.base+'_triage_'+String(i).padStart(2,'0'));
@@ -55,7 +55,7 @@ test('Isolated current-behavior counterpart-parent triage (not a fixed regressio
         }
         function readClient(db,rewrite=false) {
             const sessions=new Set(),cursors=new Set();
-            return {sessions,cursors,startSession(){const s=client.startSession();sessions.add(s);const end=s.endSession.bind(s);s.endSession=async()=>{try{await end();}finally{sessions.delete(s);}};return s;},db(name){assert.equal(name,db.databaseName);return{collection(name){const collection=db.collection(name);return new Proxy(collection,{get(target,key){if(['find','aggregate'].includes(key))return (...args)=>{if(rewrite&&key==='aggregate')args[0]=rewriteMetadata(args[0]);const cursor=target[key](...args);cursors.add(cursor);cursor.once('close',()=>cursors.delete(cursor));return cursor;};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});}};}};
+            return {sessions,cursors,startSession(){const s=client.startSession();sessions.add(s);const end=s.endSession.bind(s);s.endSession=async()=>{try{await end();}finally{sessions.delete(s);}};return s;},db(name){assert.equal(name,db.databaseName);return{collection(name){const collection=db.collection(name);return new Proxy(collection,{get(target,key){if(['find','aggregate'].includes(key))return (...args)=>{if(key==='aggregate')args[0]=rewrite?args[0]:correlatedMetadata(args[0]);const cursor=target[key](...args);cursors.add(cursor);cursor.once('close',()=>cursors.delete(cursor));return cursor;};const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});}};}};
         }
         function assertSnapshot(commands) {
             assert.ok(commands.length>0);
@@ -81,7 +81,7 @@ test('Isolated current-behavior counterpart-parent triage (not a fixed regressio
                     assert.equal(response.statusCode,definition.current,definition.name);
                     assert.equal(response.headers['cache-control'],'no-store');assertSnapshot(commands);
                     if(definition.current===500){assert.equal(response.json().error.code,csv?'EXPORT_DATA_INVALID':'ALLOCATION_MOVEMENT_DATA_INVALID');assert.equal(response.headers['content-disposition'],undefined);}
-                    else if(!csv){const report=response.json();if(definition.name==='gap-outside-page'){assert.equal(report.rows.length,1);assert.equal(report.rows[0].type,'CASH_IN');assert.equal(report.pagination.hasMore,true);}if(definition.name.includes('outside-month'))assert.equal(report.rows.length,0);}
+                    else if(!csv){const report=response.json();if(definition.name==='valid-outside-page'){assert.equal(report.rows.length,1);assert.equal(report.rows[0].type,'CASH_IN');assert.equal(report.pagination.hasMore,true);}if(definition.name.includes('outside-month'))assert.equal(report.rows.length,0);}
                     responses.push({format:csv?'csv':'json',status:response.statusCode,...(response.statusCode===200?{sha256:digest(response.rawPayload),...(csv?{}:{totals:response.json().totals,rowCount:response.json().rows.length})}:{code:response.json().error.code}),snapshotVerified:true});
                 }
                 // Reversing the report target resolves the previously unchecked parent.
@@ -110,7 +110,7 @@ test('Isolated current-behavior counterpart-parent triage (not a fixed regressio
 
         for(const [i,definition]of TRIAGE_CASES.entries()){
             let failure;
-            await t.test('Current observed behavior: '+definition.name,async()=>{
+            await t.test('Corrected behavior: '+definition.name,async()=>{
                 try{
                     const {data}=scenario(definition.name),{db,count}=await setup(names[i],data),collections=Object.keys(data);
                     const before=await fingerprint(db,collections),original=await exercise(db,definition,false),rewritten=await exercise(db,definition,true);
@@ -118,7 +118,7 @@ test('Isolated current-behavior counterpart-parent triage (not a fixed regressio
                     let lookupCardinality;
                     if(['valid','unknown-counterpart-parent','malformed-source-array'].includes(definition.name)){
                         const pipeline=allocationMovementPipeline(oid(IDS.source).toHexString()),counts=[];
-                        for(const stages of [pipeline,rewriteMetadata(pipeline)]){
+                        for(const stages of [correlatedMetadata(pipeline),pipeline]){
                             const rows=await db.collection('allocation_ledgers').aggregate(stages,{maxTimeMS:5000,allowDiskUse:false}).toArray();
                             const reallocation=rows.find(r=>r.parent[0]?.type==='ALLOCATION_REALLOCATION');
                             counts.push(reallocation.allocations.length);
