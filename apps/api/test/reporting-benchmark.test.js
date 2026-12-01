@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {BSON} from 'mongodb';
+import {fixture,verifyFixture,DATASETS,oid} from '../benchmark/fixtures.mjs';
+import {declaredIndexes,CANDIDATES} from '../benchmark/indexes.mjs';
+import {configuration,DEFAULT_LIMITS,guard} from '../benchmark/safety.mjs';
+import {percentile,summarize,explainSummary,resourcesDuring} from '../benchmark/metrics.mjs';
+for(const [name,spec] of Object.entries(DATASETS))test('benchmark fixture integrity: '+name,()=>assert.equal(verifyFixture(fixture(spec)),true));
+test('fixture generation is deterministic, including all identifiers',()=>assert.equal(BSON.EJSON.stringify(fixture()),BSON.EJSON.stringify(fixture())));
+test('small profile has exact counts, equal timestamps, historical/current transactions and mixed statuses',()=>{
+ const f=fixture();assert.equal(f.spec.accounts,10);assert.equal(f.spec.nodes,20);assert.equal(f.spec.monthly,100);assert.equal(f.spec.history,100);
+ assert.equal(f.data.financial_transactions.filter(t=>t.postedAt.getUTCMonth()===10).length,100);
+ assert.equal(new Set(f.data.financial_transactions.map(t=>+t.postedAt)).size<f.data.financial_transactions.length,true);
+ assert.equal(new Set(f.data.allocations.filter(n=>n.nodeKind==='LEAF').map(n=>n.status)).size,3);
+ assert.equal(new Set(f.data.physical_accounts.map(n=>n.status)).size,2);
+ assert.equal(f.data.allocations.find(n=>n._id.equals(oid(103))).nodeKind,'GROUP');
+});
+for(const [name,change] of [['transition',f=>f.data.physical_account_ledgers[0].balanceAfter++],['orphan',f=>f.data.allocation_ledgers[0].transactionId=oid(999)],['guard',f=>f.data.allocation_balances[0].balance++],['hierarchy',f=>f.data.allocations[2].parentId=oid(999)],['duplicate',f=>f.data.physical_account_ledgers.push(f.data.physical_account_ledgers[0])]])test('fixture verifier rejects '+name,()=>{const f=fixture();change(f);assert.throws(()=>verifyFixture(f));});
+test('all thirteen relevant source indexes captured, with unique constraints intact',async()=>{const indexes=await declaredIndexes();assert.equal(indexes.length,13);assert.equal(indexes.filter(i=>i.options.unique).length,9);assert.ok(indexes.some(i=>i.options.name==='idx_financial_transaction_posted_at'));assert.ok(indexes.every(i=>!i.collection.endsWith('_audits')));assert.equal(CANDIDATES.length,8);});
+const env=()=>({NODE_ENV:'test',ZHR_BENCH_DATABASE:'zhr_p6d2b1_bench_'+'a'.repeat(32),ZHR_BENCH_WRITE_APPROVAL:'zhr_p6d2b1_bench_'+'a'.repeat(32),ZHR_BENCH_CONFIG:'/tmp/pinned.json',ZHR_BENCH_URI:'mongodb://explicit-test-only'});
+test('explicit gates accepted without connecting',()=>assert.equal(configuration(env()).profile,'small'));
+for(const key of ['NODE_ENV','ZHR_BENCH_DATABASE','ZHR_BENCH_WRITE_APPROVAL','ZHR_BENCH_CONFIG','ZHR_BENCH_URI'])test('missing gate fails closed: '+key,()=>{const e=env();delete e[key];assert.throws(()=>configuration(e));});
+for(const key of ['MONGODB_URI','MONGODB_DATABASE','MONGODB_DB','NODE_OPTIONS'])test('application fallback forbidden: '+key,()=>assert.throws(()=>configuration({...env(),[key]:'untrusted'})));
+test('safety settings reject unbounded concurrency and malformed limits',()=>{assert.throws(()=>configuration({...env(),ZHR_BENCH_LIMITS:'{"clients":100}'}));assert.throws(()=>configuration({...env(),ZHR_BENCH_LIMITS:'{"unknown":1}'}));});
+test('guard rejects resource, duration and error ceilings',()=>{const good={start:performance.now(),limits:DEFAULT_LIMITS,resources:{availablePercent:50}};guard(good);for(const extra of [{resources:{availablePercent:1}},{start:-1e9},{records:30001},{storage:1e9},{transactionMS:10000},{errors:1,requests:10}])assert.throws(()=>guard({...good,...extra}));});
+test('RSS safety stop records actual observed and configured bytes',()=>assert.throws(()=>guard({start:performance.now(),limits:{...DEFAULT_LIMITS,rssBytes:1},resources:{availablePercent:50}}),error=>error.code==='BENCHMARK_RSS_LIMIT'&&error.observedRSS>error.limitRSS&&error.limitRSS===1));
+test('percentiles suppress statistically weak tails',()=>{assert.equal(percentile([1,2,3],.95),null);assert.equal(percentile(Array(100).fill(1),.99),null);assert.equal(percentile(Array.from({length:100},(_,i)=>i+1),.95),95);assert.equal(percentile(Array.from({length:1000},(_,i)=>i+1),.99),990);});
+test('summary counts errors and never invents successful latency',()=>{const s=summarize([{status:503,timeout:true,ms:4}],10);assert.equal(s.errors,1);assert.equal(s.timeouts,1);assert.equal(s.p50,null);assert.equal(s.p99,null);});
+test('explain preserves lookup accounting separately from outer scan',()=>{const e=explainSummary({stages:[{$cursor:{executionStats:{totalDocsExamined:5,totalKeysExamined:0,executionTimeMillis:1,nReturned:2},queryPlanner:{winningPlan:{stage:'COLLSCAN'}}}},{$lookup:{from:'ledger'},totalDocsExamined:20,totalKeysExamined:2,indexesUsed:['lookup'],collectionScans:0},{$sort:{sortKey:{a:1}},usedDisk:false,spills:0,totalDataSizeSortedBytesEstimate:123}]});assert.equal(e.execution.docs,5);assert.equal(e.lookups[0].docs,20);assert.equal(e.sorts[0].estimatedBytes,123);});
+test('explain ignores submitted SORT and LOOKUP syntax when optimized out',()=>{const e=explainSummary({command:{pipeline:[{$sort:{postedAt:-1}},{$lookup:{from:'not-executed'}}]},executionStats:{executionStages:{stage:'IXSCAN',indexName:'date_index'}}});assert.equal(e.sorts.length,0);assert.equal(e.lookups.length,0);assert.equal(e.scans.length,1);});
+test('resource sampler reports process scope and export occupancy',async()=>{const s=await resourcesDuring(async()=>{await new Promise(r=>setTimeout(r,10));return 1;},()=>2);assert.equal(s.result,1);assert.equal(s.resources.activeExportSlots,2);assert.ok(s.resources.peakRSS>0);});
+
+// Memory diagnostic helpers are import-safe: no worker, socket or fixture writes.
+const {checkMemory,MEMORY_LIMITS,MemoryProbe,compactManifest,validateDiagnosticSize,verifyJson}=await import('../benchmark/memory-support.mjs');
+for(const size of [1000,3000,5000])test('memory diagnostic bounded fixture: '+size,()=>{const spec=validateDiagnosticSize(size),f=fixture(spec);assert.equal(verifyFixture(f),true);assert.equal(compactManifest(f).accountRows.length,30);assert.equal(compactManifest(f).allocationRows.length,30);});
+test('memory diagnostic never automatically permits 9000 or arbitrary sizes',()=>{for(const size of [0,10,6000,9000,10000])assert.throws(()=>validateDiagnosticSize(size));});
+test('memory diagnostic warning, early stop and unchanged hard stop',()=>{assert.equal(checkMemory({rss:100}),'normal');assert.equal(checkMemory({rss:MEMORY_LIMITS.warningRSS}),'warning');assert.throws(()=>checkMemory({rss:MEMORY_LIMITS.stopRSS}),e=>e.code==='MEMORY_EARLY_STOP');assert.throws(()=>checkMemory({rss:MEMORY_LIMITS.hardRSS}),e=>e.code==='MEMORY_HARD_STOP');assert.equal(MEMORY_LIMITS.hardRSS,512*1024*1024);});
+test('diagnostic cannot raise hard ceiling',()=>assert.throws(()=>checkMemory({rss:1},{warningRSS:1,stopRSS:2,hardRSS:1024*1024*1024})));
+test('memory probe separates phase and heap/external/arrayBuffer metrics',async()=>{const p=new MemoryProbe();p.begin('request');await new Promise(r=>setTimeout(r,15));p.checkpoint('idle');p.close();const r=p.report();assert.ok(r.stages.some(s=>s.name==='request'));for(const key of ['rss','heapUsed','heapTotal','external','arrayBuffers'])assert.ok(Number.isFinite(r.peak[key]));assert.ok(r.snapshots[0].spaces.length>0);});
+test('compact expected manifest remains bounded as catalog grows',()=>{const a=compactManifest(fixture(validateDiagnosticSize(1000))),b=compactManifest(fixture(validateDiagnosticSize(5000)));assert.ok(JSON.stringify(b).length<30000);assert.equal(a.accountRows.length,b.accountRows.length);assert.equal(Object.keys(b.physicalBalances).length,2);});
+test('diagnostic expected totals reject financially incorrect report',()=>{const m=compactManifest(fixture(validateDiagnosticSize(1000)));assert.throws(()=>verifyJson('cash-flow',{totals:{},daily:[]},m));assert.throws(()=>verifyJson('account-balances',{totalBalance:1,accountCount:1000},m));});
