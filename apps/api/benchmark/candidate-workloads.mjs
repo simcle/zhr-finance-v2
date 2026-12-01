@@ -12,7 +12,11 @@ export const WORKLOADS=Object.freeze({
 const clone=value=>BSON.deserialize(BSON.serialize({value})).value;
 const id=value=>String(value),same=(a,b)=>id(a)===id(b);
 export function candidateFixture(name){
- assert.ok(Object.hasOwn(WORKLOADS,name));const w=WORKLOADS[name],f=fixture({accounts:w.entities,nodes:w.entities,monthly:w.monthly,history:w.history});
+ assert.ok(Object.hasOwn(WORKLOADS,name));return buildCandidateFixture(WORKLOADS[name]);
+}
+export function buildCandidateFixture(w){
+ assert.ok(w&&Number.isInteger(w.fanout)&&w.fanout>=1&&w.fanout<=50&&Number.isInteger(w.equalEvery)&&w.equalEvery>=1&&Number.isInteger(w.relatedStride)&&w.relatedStride>=1);
+ const f=fixture({accounts:w.entities,nodes:w.entities,monthly:w.monthly,history:w.history});
  const nodes=f.data.allocations.filter(n=>n.nodeKind==='LEAF');let cycle=0,serial=0;
  for(const tx of f.data.financial_transactions){
   const monthly=tx.postedAt.getUTCMonth()===10;

@@ -114,6 +114,9 @@ test('Actual MongoDB CSV export acceptance', {timeout:300000}, async t => {
         const args = {client:scopedClient,databaseName:name,now:() => now};
         const repositories = {cashFlow:new CashFlowReadRepository(args),accountBalanceReport:new AccountBalanceReadRepository(args),
             accountMovements:new AccountMovementReadRepository(args),allocationReport:new AllocationReportReadRepository(args),allocationMovements:new AllocationMovementReadRepository(args)};
+        // Test-only timing: abort trigger -> verified zero cursors/sessions/leases.
+        const cleanupEvidence=[],abortEvents=[];let activeCheck='';
+        for(const repository of Object.values(repositories)){const original=repository.readForExport.bind(repository);repository.readForExport=async(query,context)=>{const record=()=>abortEvents.push({at:performance.now(),code:context.signal.reason?.code});context.signal.addEventListener('abort',record,{once:true});try{return await original(query,context);}finally{context.signal.removeEventListener('abort',record);}};}
         const service = new ReportExportService({...repositories,now:() => now});
         const state = {role:'ADMIN',session:true,userStatus:'ACTIVE',abort:false,onRead:null};
         app = createApp({reportExports:service,auth:{
@@ -157,19 +160,21 @@ test('Actual MongoDB CSV export acceptance', {timeout:300000}, async t => {
             return hash.digest('hex');
         };
         const readOnly = async run => {
-            const before = await fingerprint(),sessionStart=sessions.length,cursorStart=cursors.length;
+            const before = await fingerprint(),sessionStart=sessions.length,cursorStart=cursors.length,abortStart=abortEvents.length,started=performance.now();
             commands.length=0; const result=await run(); const emitted=[...commands];
             assert.ok(emitted.every(e => ['find','aggregate','getMore','killCursors','commitTransaction','abortTransaction'].includes(e.name)));
             assert.ok(sessions.slice(sessionStart).every(session => session.hasEnded));
             // Driver .closed additionally requires draining local buffered documents.
             // Early fail-closed paths instead prove actual close plus no open server cursor.
             assert.ok(cursors.slice(cursorStart).every(cursor => closedCursors.has(cursor) && (!cursor.id || cursor.id.isZero())));
-            assert.equal(service.capacity.users.size,0); assert.equal(await fingerprint(),before);
+            assert.equal(service.capacity.users.size,0);
+            if(/cancell|timeout|disconnect|admission|budget|output cap|corrupt|invalid/i.test(activeCheck)){const clean=performance.now(),events=abortEvents.slice(abortStart);cleanupEvidence.push({label:activeCheck,operationThroughResourceProofMS:clean-started,abortToResourceProofMS:events.length?clean-events[0].at:null,abortCodes:events.map(e=>e.code),sessions:0,cursors:0,exportSlots:0});}
+            assert.equal(await fingerprint(),before);
             return result;
         };
         let passed=0;
         const check = async (label,run) => {
-            let failure;
+            let failure;activeCheck=label;
             await t.test(label,async () => { try { await run(); passed++; } catch (error) {
                 failure=error;
                 // Do not print CSV, financial data, cookies, connection strings or driver messages.
@@ -539,38 +544,39 @@ test('Actual MongoDB CSV export acceptance', {timeout:300000}, async t => {
         }));
         // Delay only after a genuine Mongo cursor read has established the snapshot.
         // No failpoints, sleeps inside MongoDB, artificial financial results or posting calls.
-        const pauseCursor = (repository,key) => {
-            const collection=repository[key];let entered,release;
+        const pauseCursor = (repository,key,operation='find') => {
+            const collection=repository[key];let entered,release,didEnter=false;
             const started=new Promise(resolve => entered=resolve),gate=new Promise(resolve => release=resolve);
             repository[key]=new Proxy(collection,{get(target,method) {
-                if (method!=='find') return Reflect.get(target,method);
+                if (method!==operation) return Reflect.get(target,method);
                 return (...args) => {
-                    const cursor=collection.find(...args),iterator=cursor[Symbol.asyncIterator].bind(cursor);
+                    const cursor=collection[operation](...args),iterator=cursor[Symbol.asyncIterator].bind(cursor);
                     cursor[Symbol.asyncIterator]=async function* () {
                         let first=true;
-                        for await (const row of iterator()) {if (first) {first=false;entered();await gate;}yield row;}
+                        for await (const row of iterator()) {if (first) {first=false;didEnter=true;entered();await gate;}yield row;}
                     };
                     return cursor;
                 };
             }});
-            return {started,release:() => release(),restore:() => {repository[key]=collection;}};
+            return {started,didEnter:()=>didEnter,release:() => release(),restore:() => {repository[key]=collection;}};
         };
-        for (const cancel of [false,true]) await check(`${cancel?'Request cancellation':'Preparation timeout'} closes actual cursor/session and releases admission`,async () => {
-            const pause=pauseCursor(repositories.accountBalanceReport,'accounts');state.onRead=pause.started;state.abort=cancel;service.timeoutMS=cancel?1000:50;
+        const cancellationTargets=[['account-balances',repositories.accountBalanceReport,'accounts','find'],['allocation-movements',repositories.allocationMovements,'ledgers','aggregate']];
+        for(const [report,repository,key,operation]of cancellationTargets)for (const cancel of [false,true]) await check(`${report}: ${cancel?'Request cancellation':'Preparation timeout'} closes actual cursor/session and releases admission`,async () => {
+            const pause=pauseCursor(repository,key,operation);state.onRead=pause.started;state.abort=cancel;service.timeoutMS=cancel?1000:report==='allocation-movements'?300:50;
             try {
-                await readOnly(async () => errorResponse(await get('account-balances'),cancel?499:503,cancel?'EXPORT_CANCELLED':'EXPORT_TIMEOUT'));
+                await readOnly(async () => errorResponse(await get(report),cancel?499:503,cancel?'EXPORT_CANCELLED':'EXPORT_TIMEOUT'));assert.equal(pause.didEnter(),true);
             } finally {pause.release();pause.restore();state.abort=false;state.onRead=null;service.timeoutMS=undefined;}
-            await readOnly(async () => csv(await get('account-balances')));
+            await readOnly(async () => csv(await get(report)));
         });
-        await check('Actual TCP client disconnect cancels a pending export with no response bytes',async () => {
-            const address=await app.listen({port:0,host:'127.0.0.1'});
-            const pause=pauseCursor(repositories.accountBalanceReport,'accounts');
+        for(const [report,repository,key,operation]of cancellationTargets)await check(`${report}: Actual TCP client disconnect cancels a pending export with no response bytes`,async () => {
+            const address=app.server.listening?`http://127.0.0.1:${app.server.address().port}`:await app.listen({port:0,host:'127.0.0.1'});
+            const pause=pauseCursor(repository,key,operation);
             let request;
             try {
                 await readOnly(async () => {
                     let responded=false;
                     const closed=new Promise(resolve => {
-                        request=httpRequest(address+'/api/v1/reports/account-balances/export.csv',{headers:{cookie:cookie(900)}},response => {responded=true;response.resume();});
+                        request=httpRequest(address+`/api/v1/reports/${report}/export.csv?${new URLSearchParams(queries[report])}`,{headers:{cookie:cookie(900)}},response => {responded=true;response.resume();});
                         request.on('error',() => {});request.once('close',resolve);request.end();
                     });
                     await pause.started;assert.equal(service.capacity.users.size,1);request.destroy();await closed;
@@ -579,7 +585,7 @@ test('Actual MongoDB CSV export acceptance', {timeout:300000}, async t => {
                     assert.equal(service.capacity.users.size,0);assert.equal(responded,false);
                 });
             } finally {request?.destroy();pause.release();pause.restore();}
-            await readOnly(async () => csv(await get('account-balances')));
+            await readOnly(async () => csv(await get(report)));
         });
         const insertLate = async session => {
             const tx={_id:oid(200000),transactionNo:'CI-LATE-SYNTHETIC',type:'CASH_IN',status:'POSTED',postedAt:new Date('2026-11-20T00:00:00Z'),accountId:oid(1),amount:77};
@@ -710,6 +716,8 @@ test('Actual MongoDB CSV export acceptance', {timeout:300000}, async t => {
             console.log('READ_ONLY_SHA256',baseline);
         });
 
+        await fs.writeFile(path.join(root,name,'cleanup-timings.json'),JSON.stringify(cleanupEvidence,null,2),{flag:'wx',mode:0o600});
+        console.log('CLEANUP_TIMINGS',JSON.stringify(cleanupEvidence));
         console.log('EXPORT_INTEGRATION_SCENARIOS_PASSED',passed);
         console.log('ISOLATED_DATABASE_RETAINED',name);
     } catch (error) {
