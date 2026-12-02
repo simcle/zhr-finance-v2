@@ -379,3 +379,9 @@ Summary validators/rollups, repository, route wiring, unit/HTTP tests and an exp
 The transaction drill-down JSON endpoint is implemented against baseline `c53670bd33b1dcc38f33e5c899b3f2a06c9e8b8b`, using the exact detail DTO in section 6. The explicit contract clarification preserves ID-only rows; descriptions remain in Transaction Detail and current entity labels/context remain in Summary/authorized catalogs. No approved DTO or financial design rule is changed.
 
 Summary and detail share the existing bounded financial validation/snapshot path. Detail uses the section 8 limit and scope-bound keyset cursor, retains limit+1 rows and preserves complete filtered totals and integrity work outside the returned page. See [the API contract](../api/cash-out-summary-reporting.md#phase-6e3--transaction-drill-down) for pagination, errors, limitations and verification. Frontend, CSV and production performance acceptance remain future/separate work.
+
+## Phase 6E.4 implementation progress
+
+The read-only frontend is implemented at `/reports/cash-out-summary`, using the committed Summary and exact ID-only detail APIs, against baseline `fe78865470cc70abbaaa15cd1f45645caca60543`. It reuses the Reporting role/session conventions, MonthPicker, AppSelect, metadata-only hierarchy/all-status account catalogs and money/WIB formatters. KPI and hierarchy values remain backend-authoritative; a compact accessible donut follows the explicit Phase 6E.4 UI request and uses only the backend's non-overlapping chart frontier.
+
+The page includes filters, three KPIs, GROUP/LEAF hierarchy, transaction drill-down, cursor history, independent snapshot metadata, sanitized UI states and stale/session/unmount protection. See [frontend behavior and verification](../frontend/cash-out-summary-report.md). No approved backend DTO or financial rule was changed. Browser/user visual review, CSV and production performance acceptance remain pending/separate gates.

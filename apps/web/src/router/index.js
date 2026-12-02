@@ -23,6 +23,8 @@ import { allocationSettingsGuard } from '../services/allocation-settings-access.
 
 import CashFlowReportView from '../views/CashFlowReportView.vue';
 import {cashFlowGuard} from '../services/cash-flow-report.js';
+import CashOutSummaryReportView from '../views/CashOutSummaryReportView.vue';
+import { cashOutSummaryGuard } from '../services/cash-out-summary-report.js';
 
 import AccountBalanceReportView from '../views/AccountBalanceReportView.vue';
 import {accountBalanceReportGuard} from '../services/account-balance-report.js';
@@ -36,6 +38,7 @@ import AllocationBalanceReportView from '../views/AllocationBalanceReportView.vu
 import {allocationReportGuard} from '../services/allocation-balance-report.js';
 
 const routes = [
+    {path:'/reports/cash-out-summary',name:'cash-out-summary-report',component:CashOutSummaryReportView,meta:{requiresAuth:true},beforeEnter:to=>cashOutSummaryGuard(useAuthStore(),to)},
     {path:'/reports/allocation-movements',name:'allocation-movement-report',component:AllocationMovementReportView,meta:{requiresAuth:true},beforeEnter:to=>allocationMovementReportGuard(useAuthStore(),to)},
     {path:'/reports/allocation-balances',name:'allocation-balance-report',component:AllocationBalanceReportView,meta:{requiresAuth:true},beforeEnter:to=>allocationReportGuard(useAuthStore(),to)},
     {path:'/reports/account-movements',name:'account-movement-report',component:AccountMovementReportView,meta:{requiresAuth:true},beforeEnter:to=>accountMovementReportGuard(useAuthStore(),to)},

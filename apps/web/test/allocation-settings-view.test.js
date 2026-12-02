@@ -1,3 +1,4 @@
+import { cashOutSummaryGuard } from '../src/services/cash-out-summary-report.js';
 import { allocationMovementReportGuard } from '../src/services/allocation-movement-report.js';
 import { allocationReportGuard } from '../src/services/allocation-balance-report.js';
 import { accountMovementReportGuard } from '../src/services/account-movement-report.js';
@@ -149,7 +150,8 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
         '../services/account-balance-report.js': { accountBalanceReportGuard },
         '../services/allocation-movement-report.js': { allocationMovementReportGuard },
         '../services/account-movement-report.js': { accountMovementReportGuard },
-        '../services/allocation-balance-report.js': { allocationReportGuard }
+        '../services/allocation-balance-report.js': { allocationReportGuard },
+        '../services/cash-out-summary-report.js': { cashOutSummaryGuard }
     };
     const code = source.replace(/import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/g, (_match, bindings, path) => {
         if (path.endsWith('.vue')) return `const ${bindings.trim()} = {};`;
@@ -157,6 +159,9 @@ for (const identity of ['ADMIN', 'FINANCE', 'VIEWER', 'anonymous']) test(`Actual
     }).replace('export default router;', 'return router;');
     const router = new Function('imports', code)(imports);
     const route = router.routes.find(item => item.path === '/allocation-settings');
+    const cashOutSummary = router.routes.find(item => item.path === '/reports/cash-out-summary');
+    assert.equal(cashOutSummary.meta.requiresAuth, true);
+    assert.deepEqual(await cashOutSummary.beforeEnter({ fullPath: '/reports/cash-out-summary' }), identity === 'anonymous' ? { name: 'login', query: { redirect: '/reports/cash-out-summary' } } : identity === 'VIEWER' ? { name: 'overview' } : true);
     assert.equal(route.meta.requiresAuth, true);
     const result = await route.beforeEnter({ fullPath: '/allocation-settings' });
     assert.deepEqual(result, identity === 'anonymous' ? { name: 'login', query: { redirect: '/allocation-settings' } } : identity === 'VIEWER' ? { name: 'overview' } : true);

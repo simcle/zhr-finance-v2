@@ -1,6 +1,6 @@
 # Cash Out Summary — JSON reporting
 
-Implements the summary portion of the approved [Phase 6E.1 design](../design/cash-out-summary-report.md), with the exact approved transaction drill-down DTO added in Phase 6E.3 (documented below). CSV export and frontend UI remain unimplemented. This is a cash-outflow recap, not an accrual-expense or profit classification. Existing Allocation GROUP/LEAF identities are reused; no expense categories are created.
+Implements the summary portion of the approved [Phase 6E.1 design](../design/cash-out-summary-report.md), with the exact approved transaction drill-down DTO added in Phase 6E.3 (documented below). The read-only [frontend is implemented in Phase 6E.4](../frontend/cash-out-summary-report.md); CSV export remains unimplemented. This is a cash-outflow recap, not an accrual-expense or profit classification. Existing Allocation GROUP/LEAF identities are reused; no expense categories are created.
 
 ## Endpoint and access
 
