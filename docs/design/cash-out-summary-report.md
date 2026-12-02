@@ -365,4 +365,10 @@ apps/api/integration/cash-out-posting.integration.mjs
 
 Supporting documentation inspected: docs/api/allocation-movement-reporting.md, docs/api/reporting-export.md, and docs/performance/reporting-load-failure-acceptance.md. File discovery/search results alone are not treated as evidence of financial data or full runtime verification.
 
-Audit verification: expected branch/HEAD and initially clean working tree confirmed; source references checked against existing files. No application tests/builds or database checks were run because this stage changes design documentation only. Final Git scope should be this new document alone, untracked and unstaged; no stage, commit or push.
+Audit verification: expected branch/HEAD and initially clean working tree confirmed; source references checked against existing files. No application tests/builds or database checks were run because this stage changes design documentation only. Final Git scope for that audit was this new document alone, untracked and unstaged; no stage, commit or push occurred during the audit.
+
+## Phase 6E.2 implementation progress
+
+The summary-only JSON backend is implemented against baseline `b727368cb70765ed532f69ff9a21a52f98726795`; see [API contract and explicit initial read ceilings](../api/cash-out-summary-reporting.md). The approved financial definitions, current-hierarchy interpretation, filtered denominator, exact DTO and integrity scope above are preserved. Read-ceiling rejection produces no partial totals. Production capacity remains unaccepted.
+
+Summary validators/rollups, repository, route wiring, unit/HTTP tests and an explicitly gated synthetic MongoDB integration harness are in scope. Transaction drill-down, CSV, frontend/navigation and production indexes remain future milestones. Functional implementation/integration does not close the separate Phase 6D.2C performance blocker.

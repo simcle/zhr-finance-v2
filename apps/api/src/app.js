@@ -36,6 +36,7 @@ import {
 } from './modules/transactions/financial-transaction-read-routes.js';
 
 import { registerAllocationReportReadRoutes } from './modules/reports/allocation-report-read-routes.js';
+import { registerCashOutSummaryReadRoutes } from './modules/reports/cash-out-summary-read-routes.js';
 import { registerAllocationMovementReadRoutes } from './modules/reports/allocation-movement-read-routes.js';
 import { registerAccountMovementReadRoutes } from './modules/reports/account-movement-read-routes.js';
 import { registerAccountBalanceReportRoutes } from './modules/reports/account-balance-read-routes.js';
@@ -64,6 +65,7 @@ export function createApp({
     physicalBalances,
     dashboard,
     cashFlow,
+    cashOutSummary,
     reportExports,
     accountBalanceReport,
     accountMovements,
@@ -97,6 +99,7 @@ export function createApp({
     if (accountMovements && !auth) throw new Error('Account movement reports require authentication');
     if (accountBalanceReport && !auth) throw new Error('Account balance reports require authentication');
     if (cashFlow && !auth) throw new Error('Cash flow reads require authentication');
+    if (cashOutSummary && !auth) throw new Error('Cash Out Summary requires authentication');
 
     if (dashboard && !auth) throw new Error('Dashboard reads require authentication');
 
@@ -226,6 +229,7 @@ export function createApp({
         if (accountMovements) app.register(registerAccountMovementReadRoutes, { prefix: '/api/v1/reports', accountMovements, guards });
         if (accountBalanceReport) app.register(registerAccountBalanceReportRoutes, { prefix: '/api/v1/reports', accountBalanceReport, guards });
         if (cashFlow) app.register(registerCashFlowReadRoutes, { prefix: '/api/v1/reports', cashFlow, guards });
+        if (cashOutSummary) app.register(registerCashOutSummaryReadRoutes, { prefix: '/api/v1/reports', cashOutSummary, guards });
 
         if (dashboard) app.register(registerDashboardReadRoutes, { prefix: '/api/v1/dashboard', dashboard, guards });
 
