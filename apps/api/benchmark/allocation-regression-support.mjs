@@ -15,10 +15,11 @@ export const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export async function privateJson(file){const s=await fs.lstat(file);assert.ok(s.isFile()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600);return JSON.parse(await fs.readFile(file,'utf8'));}
 export async function regressionSettings(){
  assert.equal(process.env.ZHR_REGRESSION_OPT_IN,'RUN_OWNED_ALLOCATION_REGRESSION');
+ const load=process.env.ZHR_LOAD_OPT_IN;assert.ok(load===undefined||load==='RUN_ISOLATED_REPORTING_LOAD');const baseline=load?(await import('./reporting-load-policy.mjs')).LOAD_BASELINE:BASELINE;
  const settings=configuration(),reference='docs/performance/allocation-metadata-optimization-results.json';
- assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),BASELINE);
- assert.equal(hash(await fs.readFile(READER)),hash(execFileSync('git',['show',BASELINE+':'+READER])),'Production reader must remain committed and unchanged');
- assert.equal(hash(await fs.readFile(reference)),hash(execFileSync('git',['show',BASELINE+':'+reference])));
+ assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),baseline);
+ assert.equal(hash(await fs.readFile(READER)),hash(execFileSync('git',['show',baseline+':'+READER])),'Production reader must remain committed and unchanged');
+ assert.equal(hash(await fs.readFile(reference)),hash(execFileSync('git',['show',baseline+':'+reference])));
  const data=JSON.parse(await fs.readFile(reference,'utf8')),banks=[];
  for(const workload of ['core','scale']){
   const source=data.finalComparisons.find(c=>c.workload===workload);assert.match(source.evidenceFile,/^infra\/m033b\/\.local\/zhr_p6d2b1_bench_[a-f0-9]{32}\/candidate-results\.json$/);
@@ -59,8 +60,8 @@ async function ownedBackup(settings,database){
  assert.equal(await fs.readFile(path.join(bank.reservation,'.b33-regression-lock'),'utf8'),settings.base);
  return bank;
 }
-export async function seedProfile(client,settings,name,checkpoint=()=>{}){
- const {f,manifest}=regressionFixture(name);checkpoint();const bankSpec=settings.banks[f.spec.nodes>=3000?1:0],bank=await ownedBackup(settings,bankSpec.database),db=client.db(bank.database);
+export async function seedProfile(client,settings,name,checkpoint=()=>{},factory=regressionFixture){
+ const {f,manifest}=factory(name);checkpoint();const bankSpec=settings.banks[f.spec.nodes>=3000?1:0],bank=await ownedBackup(settings,bankSpec.database),db=client.db(bank.database);
  await checkCatalog(db,bank);assert.equal(await fingerprint(db,bank.names),bank.originalFingerprint,'Restore is required before the next profile');
  for(const [name,rows]of Object.entries(f.data)){checkpoint();assert.ok(bank.names.includes(name));await db.collection(name).deleteMany({});for(let i=0;i<rows.length;i+=500)await db.collection(name).insertMany(rows.slice(i,i+500));}
  const fingerprintValue=await fingerprint(db,bank.names);await checkCatalog(db,bank);
