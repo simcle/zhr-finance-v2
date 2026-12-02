@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { isDeepStrictEqual } from 'node:util';
 import { USER_ROLE } from '@zhr-finance/contracts';
+import { registerCashOutTransactionsRoutes } from './cash-out-summary-transactions-routes.js';
 import {
     CASH_OUT_SUMMARY_LIMITS, CashOutSummaryQueryError, CashOutSummaryDataError,
     CashOutSummaryNotFoundError, CashOutSummaryLimitError, parseCashOutSummaryQuery,
@@ -108,6 +109,7 @@ export function publicCashOutSummary(report, query) {
 }
 
 export async function registerCashOutSummaryReadRoutes(app, { cashOutSummary, guards }) {
+    if (typeof cashOutSummary.readTransactions === 'function') await registerCashOutTransactionsRoutes(app, { cashOutSummary, guards });
     app.get('/cash-out-summary', {
         onRequest: async (_request, reply) => { reply.header('Cache-Control', 'no-store'); },
         preHandler: [guards.requireAuth, guards.authorizeRoles(USER_ROLE.ADMIN, USER_ROLE.FINANCE)]

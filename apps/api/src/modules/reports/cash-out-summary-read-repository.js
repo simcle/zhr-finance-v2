@@ -1,5 +1,6 @@
 import { BSON, ObjectId } from 'mongodb';
 import { reportSnapshot } from './report-export-budget.js';
+import { parseCashOutTransactionsQuery, createCashOutTransactionsPage } from './cash-out-summary-transactions-domain.js';
 import {
     CASH_OUT_SUMMARY_LIMITS, CashOutSummaryLimitError, CashOutSummaryNotFoundError,
     parseCashOutSummaryQuery, summaryAccount, summaryHierarchy, summarySelection,
@@ -86,9 +87,17 @@ export class CashOutSummaryReadRepository {
     }
 
     async read(query = {}) {
-        const parsed = parseCashOutSummaryQuery(query), cutoff = new Date(this.now().getTime());
+        return this.#read(parseCashOutSummaryQuery(query), false);
+    }
+
+    async readTransactions(query = {}) {
+        return this.#read(parseCashOutTransactionsQuery(query), true);
+    }
+
+    async #read(parsed, transactions) {
+        const cutoff = new Date(this.now().getTime());
         if (!Number.isFinite(cutoff.getTime())) summaryInvalid();
-        // No export adapter or drill-down is registered in this phase.
+        // Summary and detail use this same validation path and one read snapshot.
         return reportSnapshot(this.client, null, async session => {
             // Retry-local state: callback retries cannot reuse partial totals/caches.
             const options = { session, maxTimeMS: 5000 }, aggregateOptions = { ...options, allowDiskUse: false, batchSize: 25 };
@@ -122,9 +131,11 @@ export class CashOutSummaryReadRepository {
                 if (paymentAccount.accountId !== parsed.accountId) summaryInvalid();
             }
             const summary = createCashOutSummary({ tree, parsed, cutoff, paymentAccount });
+            const page = transactions ? createCashOutTransactionsPage(parsed, selection) : null;
             const accountIds = new Set(parsed.accountId === null ? [] : [parsed.accountId]);
             await scan(this.transactions.aggregate(cashOutSummaryMonthlyPipeline(parsed, cutoff, this.limits.monthlyTransactions), aggregateOptions), 'monthly', transaction => {
                 const row = summary.add(transaction);
+                page?.add(transaction, row);
                 accountIds.add(row.accountId);
             });
             // Global Cash Out identities run even for an empty/subtree report.
@@ -135,7 +146,8 @@ export class CashOutSummaryReadRepository {
             if (accountIds.size) {
                 await scan(this.physicalLedgers.aggregate(cashOutSummaryPhysicalHistoryPipeline([...accountIds], this.limits.historyRows), aggregateOptions), 'history', validateSummaryPhysicalHistory);
             }
-            const report = summary.finish(this.now().toISOString());
+            const summaryReport = summary.finish(this.now().toISOString());
+            const report = page ? page.finish(summaryReport) : summaryReport;
             if (Buffer.byteLength(JSON.stringify(report), 'utf8') > this.limits.outputBytes) throw new CashOutSummaryLimitError();
             return report;
         });

@@ -1,6 +1,6 @@
 # Cash Out Summary — JSON reporting
 
-Implements the summary portion of the approved [Phase 6E.1 design](../design/cash-out-summary-report.md). Transaction drill-down, CSV export and frontend UI are not implemented in Phase 6E.2. This is a cash-outflow recap, not an accrual-expense or profit classification. Existing Allocation GROUP/LEAF identities are reused; no expense categories are created.
+Implements the summary portion of the approved [Phase 6E.1 design](../design/cash-out-summary-report.md), with the exact approved transaction drill-down DTO added in Phase 6E.3 (documented below). CSV export and frontend UI remain unimplemented. This is a cash-outflow recap, not an accrual-expense or profit classification. Existing Allocation GROUP/LEAF identities are reused; no expense categories are created.
 
 ## Endpoint and access
 
@@ -116,7 +116,7 @@ All errors use `{ "error": { "code", "message", "requestId" } }`; data/driver me
 | 503 | CASH_OUT_SUMMARY_TOO_LARGE | Explicit whole-response work/input/output budget exceeded |
 | 500 | INTERNAL_ERROR | Unexpected driver/runtime failure |
 
-No partial DTO is returned on any error. `/cash-out-summary/transactions` and `/cash-out-summary/export.csv` remain unregistered in this phase.
+No partial DTO is returned on any error. `/cash-out-summary/export.csv` remains unregistered. The transaction drill-down is available as documented below; it uses the same error codes and sanitized envelopes.
 
 ## Initial bounded-read policy and resource limitations
 
@@ -210,3 +210,138 @@ integration log (/tmp/zhr-cash-out-summary-integration.log)
 ```
 
 Only this new owned test namespace received synthetic fixture writes. No real financial database, posting endpoint, guard initialization, production index provisioning, CSV implementation or frontend implementation was used. Production performance acceptance remains BLOCKED independently of these functional results.
+
+
+## Phase 6E.3 — transaction drill-down
+
+`GET /api/v1/reports/cash-out-summary/transactions?month=YYYY-MM`
+
+The approved detail DTO is preserved exactly. No description, account/Allocation name, GROUP path, scope object, balance, ledger or private database fields are added to rows. Descriptions remain in the existing Transaction Detail feature. Current identity labels/context can later be obtained from Summary or authorized catalogs, with their independent-snapshot limitations. No additional metadata joins for UI convenience are performed.
+
+| Query | Detail contract |
+|---|---|
+| month | Required; same WIB period and supported bounds as Summary |
+| rootAllocationId | Optional; GROUP includes all descendant LEAFs, LEAF includes itself |
+| accountId | Optional; same persisted parent payment-account filter as Summary |
+| limit | Optional decimal string, default 50, allowed 1–100; no signs, leading zeros, fractions or arrays |
+| cursor | Optional canonical base64url version-1 keyset cursor, maximum 1,024 characters |
+
+All filters intersect, and all recognized Allocation statuses and INACTIVE payment accounts remain eligible for reads. Unknown well-formed targets return 404; invalid required financial references return a sanitized integrity error. ADMIN/FINANCE access, VIEWER 403, anonymous/expired/revoked 401 and Cache-Control no-store match Summary.
+
+Rows are ordered by postedAt descending, then canonical transaction ID descending, with one row per parent Cash Out. The cursor contains exactly `{v:1,month,rootAllocationId,accountId,postedAt,id}`; omitted filters are encoded as null. Its scope must match normalized request filters, with a canonical ISO postedAt inside the requested WIB period and a canonical 24-hex transaction ID. Unsupported keys, duplicate HTTP query values, malformed base64url/JSON, wrong version, cross-scope values and out-of-period cursor dates return 400 VALIDATION_ERROR before a session is opened.
+
+The cursor is an unsigned navigation position, not an authorization capability, snapshot token or cryptographic tamper-proof artifact. Changing its position cannot skip required financial validation or change filtered totals. The next page retains rows strictly older than `(postedAt,id)`; page-size changes are permitted without changing filter scope. Limit+1 determines hasMore, and nextCursor is null when no more rows exist. There is no offset scan or total page count. A valid exhausted page can be empty while monthly totals remain nonzero.
+
+The complete whole-month/global/history validation path is shared with Summary, in one primary readConcern snapshot transaction per response. The reader validates every bounded monthly POSTED Cash Out and both raw mandatory ledger joins before optional monetary filters or pagination, rejects duplicate canonical parents and arithmetic overflow, checks global hierarchy/reverse Cash Out identities, selected-LEAF history (including paired Reallocation/counterpart parents) and involved-account identity history. Corruption outside the page still fails the entire response. This is the same advertised integrity scope as Summary, not a new global audit of unrelated histories.
+
+Only validated selected Cash Out amounts contribute once to totals. The page retains at most limit+1 ID-only rows while complete filtered totals use BigInt. For an unchanged synthetic dataset, all pages' unique transaction amounts reconcile to Summary's total. Page amounts alone are not used to derive authoritative monthly totals. CASH_IN, BOOK_TRANSFER, ALLOCATION_REALLOCATION and non-POSTED parents contribute no rows or money.
+
+cutoffExclusive is fixed before transaction retries; retry-local totals/pages reset. snapshotAt remains observation metadata, hierarchyRevision/current-basis flags describe the same response snapshot, and postedAt determines WIB membership rather than transactionAt/ledger createdAt. Later detail pages, Summary requests and retries may see newer data or late commits even with an identical cutoff. No frozen multi-request snapshot or opening/closing balances are represented.
+
+All existing read/input/history/node ceilings and sanitized errors apply unchanged. The page limit bounds retained output, not monthly joins, global hierarchy work or full-history integrity work. No new indexes are provisioned. The configured per-command 5-second timeout is not an end-to-end deadline or certified load limit; no new transport cancellation guarantee is claimed. Production performance acceptance remains BLOCKED.
+
+### Detail DTO example
+
+Synthetic fixture request:
+
+`?month=2026-11&rootAllocationId=000000000000000000000002&accountId=000000000000000000000015&limit=1`
+
+```json
+{
+  "month": "2026-11",
+  "timezone": "Asia/Jakarta",
+  "dateBasis": "postedAt",
+  "status": "POSTED",
+  "periodStart": "2026-10-31T17:00:00.000Z",
+  "periodEndExclusive": "2026-11-30T17:00:00.000Z",
+  "cutoffExclusive": "2026-12-01T00:00:00.000Z",
+  "snapshotAt": "2026-12-01T00:00:00.000Z",
+  "metadataBasis": "current",
+  "hierarchyBasis": "current",
+  "hierarchyRevision": 8,
+  "appliedFilters": {
+    "rootAllocationId": "000000000000000000000002",
+    "accountId": "000000000000000000000015"
+  },
+  "totals": {
+    "totalCashOut": 300,
+    "uniqueTransactionCount": 1,
+    "allocationEntryCount": 1
+  },
+  "rows": [
+    {
+      "transactionId": "000000000000000000000067",
+      "transactionNo": "SYNTHETIC-103",
+      "type": "CASH_OUT",
+      "status": "POSTED",
+      "postedAt": "2026-11-04T00:00:00.000Z",
+      "transactionAt": "2000-01-01T00:00:00.000Z",
+      "amount": 300,
+      "accountId": "000000000000000000000015",
+      "allocationId": "000000000000000000000004"
+    }
+  ],
+  "pagination": {
+    "limit": 1,
+    "hasMore": false,
+    "nextCursor": null
+  }
+}
+```
+
+The strict public serializer rejects extra fields, malformed rows, ordering/identity/cursor inconsistencies, wrong filter/period mapping, unsafe values and inconsistent page/totals relationships. Repository validation establishes the GROUP ancestry and financial ledger relationships; the ID-only public DTO does not expose that internal proof. Summary's DTO is unchanged.
+
+### Detail verification commands
+
+```sh
+node --test apps/api/test/cash-out-summary-domain.test.js apps/api/test/cash-out-summary-read-*.test.js
+node --test apps/api/test/cash-out-summary-transactions*.test.js
+node --test apps/api/integration/cash-out-summary-reporting.integration.mjs
+node --test apps/api/integration/cash-out-summary-transactions.integration.mjs
+```
+
+Both integration commands require the explicit isolated configuration, test-only URI, matching write approval, pinned deployment fingerprint and fresh owned namespace described above. The new detail harness requires `ZHR_REPORTING_TEST_DATABASE=zhr_p6e3_cash_out_detail_test_<32 hex>`; the unchanged Summary harness retains its existing namespace prefix. Each creates only a new synthetic namespace and never adopts existing financial collections. Both retain private results/explain evidence, verify read-only fingerprints and close cursors/sessions. Default workspace tests do not start MongoDB fixtures. Production/staging access, posting endpoints, index provisioning and load fixtures are excluded.
+
+
+### Verified Phase 6E.3 results
+
+Verified on 2026-12-02 (Asia/Jakarta), main, baseline `c53670bd33b1dcc38f33e5c899b3f2a06c9e8b8b`. No production index/load acceptance is implied.
+
+| Verification | PASS | FAIL |
+|---|---:|---:|
+| Existing Cash Out Summary focused | 133 | 0 |
+| Cash Out transaction detail focused | 146 | 0 |
+| Existing Summary real MongoDB integration | 45 | 0 |
+| Detail real MongoDB integration | 48 | 0 |
+| Existing Cash Out | 80 | 0 |
+| Existing five Reporting read suites | 356 | 0 |
+| Allocation Reporting | 179 | 0 |
+| Existing Export | 119 | 0 |
+| API regression | 2,826 | 0 |
+| Workspace regression | 4,408 | 0 |
+
+Counts overlap; do not add suites together. Workspace comprises API 2,826, web 1,560, contracts 1 and money 21. No final skips/cancellations were reported. API build and all nine changed/new runtime/test JavaScript/MJS syntax checks passed. Whitespace checks cover tracked and new files.
+
+The real Summary run has 44 child scenarios plus its parent; the real detail run has 47 child scenarios plus its parent. Summary recorded 53 matching before/after read-only fingerprints and detail recorded 92. Both verified primary readConcern snapshot commands, the same response's session/transaction identity, cursor/session closure, sanitized HTTP authorization/errors and an intervening intentional synthetic commit. The old response retained revision 8/total 1,000; the subsequent response saw revision 9/total 1,010 with the same cutoff. That intentional writer is not claimed to preserve fingerprints across its commit.
+
+Detail traversed equal-postedAt fixtures with page sizes 1, 2, 3, 50 and 100 and reconciled all unique row amounts to Summary on unchanged fixtures. Unit tests additionally traverse 105 rows, including 100-row pages. Final/exhausted pages, changing page sizes, scope-invalid cursors, complete-period totals, corruption beyond the cursor and all approved DTO fields were exercised. The shared complete validation path uses the same monthly query and ledger joins as Summary, with no additional UI metadata joins.
+
+The two new owned synthetic databases were:
+
+```text
+Summary: zhr_p6e2_cash_out_summary_test_069991bc06a69437d27bf96978c77cc7
+Detail:  zhr_p6e3_cash_out_detail_test_972a32fd94ef2ade4ba72daab8ceb12f
+```
+
+Private evidence is retained in `infra/m033b/.local/<namespace>/`. Neither database dumps nor credentials are included in this change. The original Phase 6E.2 results/evidence hashes remain untouched. Final evidence SHA-256:
+
+```text
+Summary results.json 79a931ee848c08e7a52d7d6519f66ea69389a3f11b93d6d237670f9c76755a8b
+Summary explain.json af4b6865883789a899c54752621cf1398a8e3045b3bb11efe8ee8a3a33895dab
+Detail  results.json 2c2169259610f7432eac16888452a163e33f4ba31466a79adafe81f04bda7660
+Detail  explain.json dfd8c2536627ae493d371587c4991353f2d8fb1eaae5b7bed43bf61be8571aa0
+```
+
+Both tiny explain fixtures used implicit _id indexes only. Parent reads observed COLLSCAN/blocking SORT (12 documents/0 keys/4 results); physical and Allocation joins examined 40/48 documents, 0 keys and 4 collection scans each; account validation used _id_. No new indexes were created. Pagination does not reduce these complete validation queries.
+
+Sampled test-process RSS stayed below the existing 384 MiB warning: the final console sample maximum was 156.95 MiB for Summary and 153.80 MiB for detail. These 25 ms samples are not guaranteed lifetime peaks or production memory bounds. MongoDB reported 841 MiB resident before/after each run. Functional runs used tiny fixtures only; the stopped Phase 6D.2C load matrix was not resumed. Production performance acceptance remains BLOCKED; representative index/load/memory/timeout acceptance is still outstanding.

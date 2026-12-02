@@ -372,3 +372,10 @@ Audit verification: expected branch/HEAD and initially clean working tree confir
 The summary-only JSON backend is implemented against baseline `b727368cb70765ed532f69ff9a21a52f98726795`; see [API contract and explicit initial read ceilings](../api/cash-out-summary-reporting.md). The approved financial definitions, current-hierarchy interpretation, filtered denominator, exact DTO and integrity scope above are preserved. Read-ceiling rejection produces no partial totals. Production capacity remains unaccepted.
 
 Summary validators/rollups, repository, route wiring, unit/HTTP tests and an explicitly gated synthetic MongoDB integration harness are in scope. Transaction drill-down, CSV, frontend/navigation and production indexes remain future milestones. Functional implementation/integration does not close the separate Phase 6D.2C performance blocker.
+
+
+## Phase 6E.3 implementation progress
+
+The transaction drill-down JSON endpoint is implemented against baseline `c53670bd33b1dcc38f33e5c899b3f2a06c9e8b8b`, using the exact detail DTO in section 6. The explicit contract clarification preserves ID-only rows; descriptions remain in Transaction Detail and current entity labels/context remain in Summary/authorized catalogs. No approved DTO or financial design rule is changed.
+
+Summary and detail share the existing bounded financial validation/snapshot path. Detail uses the section 8 limit and scope-bound keyset cursor, retains limit+1 rows and preserves complete filtered totals and integrity work outside the returned page. See [the API contract](../api/cash-out-summary-reporting.md#phase-6e3--transaction-drill-down) for pagination, errors, limitations and verification. Frontend, CSV and production performance acceptance remain future/separate work.

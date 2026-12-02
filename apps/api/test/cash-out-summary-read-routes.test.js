@@ -55,7 +55,7 @@ test('Account/subtree scope is forwarded without changing IDs and empty summary 
     const r = await get(q); assert.equal(r.statusCode, 200); assert.equal(r.json().totals.totalCashOut, 0);
     assert.equal(r.json().nodes[0].allocationId, String(oid(7))); assert.equal(r.json().paymentAccount.accountId, String(oid(20)));
 }));
-test('This phase registers neither CSV nor transaction drill-down', () => withApp(async ({ app }) => {
+test('Summary-only injected reader keeps drill-down unregistered; CSV remains unavailable', () => withApp(async ({ app }) => {
     for (const path of ['/transactions', '/export.csv']) assert.equal((await app.inject('/api/v1/reports/cash-out-summary' + path + '?month=2026-11')).statusCode, 404);
 }));
 test('Report cannot be configured without existing authentication', () => assert.throws(() => createApp({ cashOutSummary: { read() {} } }), /authentication/));
