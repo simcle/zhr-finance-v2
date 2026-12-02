@@ -63,3 +63,8 @@ test('Desktop-only shell CSS compiles and provides scrolling and keyboard focus'
  assert.match(css.content,/overflow-y: auto/);assert.match(css.content,/min-height: 0/);
  assert.match(css.content,/:focus-visible/);assert.match(css.content,/var\(--sidebar-width\)/);
 });
+test('Authenticated shell forwards its shared layout class only to the existing routed page',async()=>{
+ const {component}=shell();const html=await renderToString(Vue.createSSRApp(component));
+ assert.equal([...html.matchAll(/class="[^"]*\bshell-page\b[^"]*"/g)].length,1);assert.match(html,/<div[^>]*data-page[^>]*class="shell-page"/);assert.match(html,/<main class="shell-content p-5"/);
+ const {component:login}=shell({route:{name:'login',path:'/login',meta:{requiresAuth:false}}});assert.doesNotMatch(await renderToString(Vue.createSSRApp(login)),/shell-page/);
+});

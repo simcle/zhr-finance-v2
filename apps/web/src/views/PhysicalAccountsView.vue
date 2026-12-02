@@ -1,6 +1,6 @@
 
 <template>
-    <section class="accounts-pilot space-y-5">
+    <section v-bind="$attrs" class="accounts-pilot space-y-5">
         <!-- Page heading -->
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -300,6 +300,8 @@
 </template>
 
 <script setup>
+// This view has a sibling dialog: route attributes belong to the page only.
+defineOptions({ inheritAttrs: false });
 import { ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 

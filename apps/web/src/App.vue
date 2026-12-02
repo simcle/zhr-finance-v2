@@ -232,7 +232,7 @@
                     {{ logoutError }}
                 </div>
 
-                <RouterView />
+                <RouterView class="shell-page" />
             </main>
         </div>
     </div>
@@ -298,6 +298,17 @@ async function handleLogout() {
 </script>
 
 <style scoped>
+/* Overview is full-width inside the existing shell gutters. Apply its outer
+   rules only to the routed root, overriding standalone page width fallbacks.
+   Preserve each view's block/grid flow and its internal component spacing. */
+.shell-content > :deep(.shell-page) {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    row-gap: var(--space-5);
+}
 /* Desktop shell only: page controls and mobile layout retain their own styles. */
 @media (min-width: 768px) {
     .shell-sidebar { display: flex; flex-direction: column; width: var(--sidebar-width); }

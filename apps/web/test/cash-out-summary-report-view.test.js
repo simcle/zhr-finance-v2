@@ -304,3 +304,9 @@ test('Pagination controls stay mounted while awaiting a cursor page, and closing
         await click(v,'Tutup');assert.equal(signal.aborted,true);finish();await v.flush();assert.equal(modal(v),null);
     });
 });
+test('Shared page ownership never reaches the real teleported transaction modal',()=>view({},async v=>{
+    v.host.classList.add('shell-content');const page=v.host.querySelector('.cash-out-summary-page');page.classList.add('shell-page');
+    assert.equal(v.root.querySelectorAll('.shell-content > .shell-page').length,1);await openRow(v,'Material');const dialog=modal(v);
+    assert.equal(dialog.closest('.shell-content'),null);assert.equal(dialog.querySelector('.transaction-modal-body').closest('.shell-page'),null);
+    assert.equal(v.root.querySelectorAll('.shell-content > .shell-page').length,1);await click(v,'Tutup');assert.equal(modal(v),null);
+}));
