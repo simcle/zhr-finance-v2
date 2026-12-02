@@ -12,21 +12,27 @@ import { formatWibDateTime } from '../src/utils/transaction-history.js';
 import { cashOutSummaryFixture, cashOutDetailFixture, cashOutCatalog, cashOutAccounts, manyCashOutRecords, cashOutId as id } from '../test-support/cash-out-summary-fixture.js';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
-for (const key of ['window', 'document', 'Document', 'ShadowRoot', 'HTMLElement', 'Element', 'SVGElement', 'Node', 'Event']) globalThis[key] = dom.window[key];
+for (const key of ['window', 'document', 'Document', 'ShadowRoot', 'HTMLElement', 'Element', 'SVGElement', 'Node', 'Event', 'HTMLIFrameElement', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'MutationObserver', 'MouseEvent', 'KeyboardEvent', 'FocusEvent']) globalThis[key] = dom.window[key];
+globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+globalThis.requestAnimationFrame = callback => setTimeout(callback, 0);
+globalThis.cancelAnimationFrame = clearTimeout;
+HTMLElement.prototype.scrollIntoView = function () {};
 after(() => dom.window.close());
-const Vue = await import('vue');
+const Vue = await import('vue'), Headless = await import('@headlessui/vue');
 const file = new URL('../src/views/CashOutSummaryReportView.vue', import.meta.url);
 const { descriptor, errors } = parse(readFileSync(file, 'utf8')); assert.deepEqual(errors, []);
 const script = compileScript(descriptor, { id: 'cash-out-summary-view' });
 const code = script.content.replace(/^import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/gm, (_m, b, s) => b.trim().startsWith('{') ? `const ${b}=imports[${JSON.stringify(s)}];` : `const ${b}=imports[${JSON.stringify(s)}].default;`).replace('export default', 'return');
 const template = compileTemplate({ source: descriptor.template.content, filename: file.pathname, id: 'cash-out-summary-view', compilerOptions: { mode: 'function', bindingMetadata: script.bindings } });
 assert.deepEqual(template.errors, []);
-const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await Vue.nextTick(); };
+const flush = async () => { await Vue.nextTick(); await new Promise(resolve => setTimeout(resolve, 30)); await Vue.nextTick(); };
 async function view(options, run) {
-    const calls = { summary: [], detail: [], accounts: [], hierarchy: 0, routes: [], exports: [], downloads: [] }, signals = [];
+    const calls = { summary: [], detail: [], detailSignals: [], accounts: [], hierarchy: 0, routes: [], exports: [], downloads: [] }, signals = [];
     const auth = Vue.reactive({ isAuthenticated: options.role !== 'anonymous', sessionEpoch: 1, user: { id: 'fixture-user', role: options.role ?? 'ADMIN' }, invalidateSession() { this.isAuthenticated = false; this.sessionEpoch++; } });
     const component = new Function('imports', code)({
-        'lucide-vue-next': { Download: { render: () => Vue.h('svg') } },
+        '@headlessui/vue': Headless,
+        'lucide-vue-next': { Download: { render: () => Vue.h('svg') }, X: { render: () => Vue.h('svg') } },
         '../services/report-export.js': { ...reportExport, createReportExportWorkspace: args => reportExport.createReportExportWorkspace({ ...args,
             request: async (name, filters, transfer) => { calls.exports.push({ name, filters, signal: transfer.signal }); return options.exportRequest ? options.exportRequest(name, filters, transfer) : { blob: new Blob(['fixture']), filename: 'cash-out.csv' }; },
             save: async file => { calls.downloads.push(file); if (options.exportSave) await options.exportSave(file); }
@@ -38,7 +44,7 @@ async function view(options, run) {
         '../services/cash-out-summary-report.js': { ...report, initialCashOutSummaryState: () => report.initialCashOutSummaryState('2026-11'),
             createCashOutSummaryWorkspace: args => report.createCashOutSummaryWorkspace({ ...args,
                 readSummary: async (q, t) => { calls.summary.push({ ...q }); signals.push(t.signal); const r = options.summary ? await options.summary(q, t) : cashOutSummaryFixture(q, { empty: options.empty }); return report.parseCashOutSummary(r, q); },
-                readDetail: async (q, t) => { calls.detail.push({ ...q }); signals.push(t.signal); const r = options.detail ? await options.detail(q, t) : cashOutDetailFixture(q, { empty: options.empty }); return report.parseCashOutTransactions(r, q); },
+                readDetail: async (q, t) => { calls.detail.push({ ...q }); calls.detailSignals.push(t.signal); signals.push(t.signal); const r = options.detail ? await options.detail(q, t) : cashOutDetailFixture(q, { empty: options.empty }); return report.parseCashOutTransactions(r, q); },
                 hierarchy: async () => { calls.hierarchy++; return options.hierarchy ? options.hierarchy() : cashOutCatalog(); },
                 listAccounts: async q => { calls.accounts.push(q); return options.accounts ? options.accounts(q) : { items: cashOutAccounts(), hasNext: false }; }
             }) },
@@ -48,7 +54,7 @@ async function view(options, run) {
     const root = document.createElement('div'); document.body.append(root); const app = Vue.createApp(component); app.mount(root); await flush();
     let mounted = true;
     const unmount = () => { if (mounted) { mounted = false; app.unmount(); root.remove(); } };
-    try { await run({ root, calls, auth, signals, flush, unmount }); } finally { unmount(); }
+    try { await run({ root: document.body, host: root, calls, auth, signals, flush, unmount }); } finally { unmount(); }
 }
 const button = (v, text) => [...v.root.querySelectorAll('button')].find(b => b.textContent === text);
 async function click(v, text) { const b = button(v, text); assert.ok(b, 'Missing button ' + text); b.click(); await v.flush(); }
@@ -100,10 +106,13 @@ test('Allocation and account filters support all statuses and combine with Month
     const options = [...v.root.querySelector('select[aria-label="Allocation GROUP / LEAF"]').options];
     for (const value of ['GROUP', 'LEAF', 'ACTIVE', 'INACTIVE', 'ARCHIVED']) assert.ok(options.some(n => n.textContent.includes(value)));
     assert.match(v.root.querySelector('select[aria-label="Payment Account"]').textContent, /INACTIVE/);
-    await choose(v, 'Allocation GROUP / LEAF', id(2)); assert.equal(v.calls.summary.at(-1).rootAllocationId, id(2)); assert.equal(v.calls.detail.length, 1);
-    await choose(v, 'Payment Account', id(21)); assert.equal(v.calls.detail.at(-1).accountId, id(21));
+    await choose(v, 'Allocation GROUP / LEAF', id(2)); assert.equal(v.calls.summary.at(-1).rootAllocationId, id(2)); assert.equal(v.calls.detail.length, 0);
+    await click(v, 'Lihat transaksi scope ini'); assert.equal(v.calls.detail.at(-1).rootAllocationId, id(2));
+    await choose(v, 'Payment Account', id(21)); assert.equal(v.root.querySelector('[role="dialog"]'), null);
+    await click(v, 'Lihat transaksi scope ini'); assert.equal(v.calls.detail.at(-1).accountId, id(21));
     v.root.querySelector('[data-month]').click(); await v.flush(); assert.deepEqual(v.calls.summary.at(-1), { month: '2026-12', rootAllocationId: id(2), accountId: id(21) });
-    assert.equal(v.calls.detail.at(-1).month, '2026-12'); assert.equal(v.calls.detail.at(-1).cursor, undefined);
+    assert.equal(v.root.querySelector('[role="dialog"]'), null); assert.equal(v.root.querySelector('.transaction-table'), null);
+    await click(v, 'Lihat transaksi scope ini'); assert.equal(v.calls.detail.at(-1).month, '2026-12'); assert.equal(v.calls.detail.at(-1).cursor, undefined);
     assert.equal(v.root.querySelectorAll('.transaction-table tbody tr').length, 1);
 }));
 test('Next/Previous use cursors; filter and Refresh reset page with exactly one request per source', () => view({ detail: async q => cashOutDetailFixture(q, { records: manyCashOutRecords() }) }, async v => {
@@ -111,7 +120,8 @@ test('Next/Previous use cursors; filter and Refresh reset page with exactly one 
     await click(v, 'Next'); assert.equal(v.root.querySelectorAll('.transaction-table tbody tr').length, 1); assert.match(v.root.querySelector('.report-pagination').textContent, /Halaman 2.*Akhir daftar/);
     assert.equal(button(v, 'Next').disabled, true); await click(v, 'Previous'); assert.equal(v.calls.detail.at(-1).cursor, undefined);
     await click(v, 'Next'); const counts = [v.calls.summary.length, v.calls.detail.length, v.calls.accounts.length, v.calls.hierarchy];
-    await click(v, 'Refresh'); assert.deepEqual([v.calls.summary.length, v.calls.detail.length, v.calls.accounts.length, v.calls.hierarchy], counts.map(n => n + 1));
+    await click(v, 'Tutup'); await click(v, 'Refresh'); assert.deepEqual([v.calls.summary.length, v.calls.detail.length, v.calls.accounts.length, v.calls.hierarchy], [counts[0]+1,counts[1],counts[2]+1,counts[3]+1]);
+    await click(v, 'Lihat transaksi scope ini');
     assert.equal(v.calls.detail.at(-1).cursor, undefined); assert.doesNotMatch(v.root.querySelector('.report-pagination').textContent, /Halaman \d+ dari/);
     assert.equal(button(v, 'Previous').disabled, true);
 }));
@@ -185,7 +195,7 @@ test('Responsive enterprise CSS compiles, scopes focus styling and keeps only ne
 
 for (const role of ['ADMIN','FINANCE']) test('Download CSV '+role+' forwards Summary filters only, not drill-down/collapse/page',()=>view({role},async v=>{
     await choose(v,'Allocation GROUP / LEAF',id(2));await choose(v,'Payment Account',id(21));
-    await click(v,'Lihat transaksi scope ini');v.root.querySelector('button[aria-label="Collapse Material"]').click();await v.flush();
+    await click(v,'Lihat transaksi scope ini');await click(v,'Tutup');v.root.querySelector('button[aria-label="Collapse Material"]').click();await v.flush();
     await click(v,'Download CSV');assert.equal(v.calls.exports.length,1);assert.deepEqual(v.calls.exports[0].filters,{month:'2026-11',rootAllocationId:id(2),accountId:id(21)});
     assert.equal(v.calls.exports[0].name,'cash-out-summary');assert.equal(v.calls.downloads.length,1);assert.ok(!button(v,'Download CSV').disabled);
 }));
@@ -232,4 +242,65 @@ test('Cash Out download uses authenticated same-origin GET and preserves opaque 
             assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);assert.deepEqual(events,['create','click','revoke']);assert.equal(document.querySelector('a[download]'),null);assert.equal(v.calls.downloads.length,1);
         });
     }finally{globalThis.fetch=saved.fetch;URL.createObjectURL=saved.create;URL.revokeObjectURL=saved.revoke;dom.window.HTMLAnchorElement.prototype.click=saved.click;}
+});
+
+const modal = v => v.root.querySelector('[role="dialog"]');
+async function openRow(v, name) {
+    const trigger = v.host.querySelector(`button[aria-label="Lihat transaksi ${name}"]`);assert.ok(trigger);trigger.focus();trigger.click();await v.flush();return trigger;
+}
+for(const [name,allocation,total,count] of [['Material',2,'Rp600',3],['Bahan A',3,'Rp300',2]])test('Real Headless modal opens '+name+' with named scope, month and authoritative totals',()=>view({},async v=>{
+    const trigger=await openRow(v,name),dialog=modal(v);assert.ok(dialog);assert.equal(dialog.getAttribute('aria-modal'),'true');assert.equal(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent,'Transaksi Cash Out');
+    assert.match(dialog.querySelector('.detail-scope').textContent,new RegExp(name+'.*2026-11.*WIB'));assert.ok(dialog.querySelector('.detail-totals').textContent.includes(total));assert.equal(dialog.querySelectorAll('.transaction-table tbody tr').length,count);
+    assert.deepEqual(v.calls.detail[0],{month:'2026-11',rootAllocationId:id(allocation),limit:50});assert.equal(v.host.querySelector('.transaction-table'),null);assert.equal(v.host.querySelector('.transaction-panel'),null);
+    assert.equal(v.host.querySelector('.report-kpis strong').textContent,'Rp1.000');assert.ok(document.activeElement===dialog.querySelector('.transaction-modal-close'));assert.ok(trigger.isConnected);
+}));
+for(const close of ['X','Tutup','Escape'])test('Modal '+close+' closes, restores trigger focus, unlocks background and preserves Summary filters',()=>view({},async v=>{
+    const before=v.calls.summary.length,trigger=await openRow(v,'Material'),dialog=modal(v);assert.ok(dialog);assert.equal(document.documentElement.style.overflow,'hidden');assert.equal(v.host.getAttribute('aria-hidden'),'true');
+    if(close==='X')dialog.querySelector('.transaction-modal-close').click();else if(close==='Tutup')[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Tutup').click();else document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    await v.flush();assert.equal(modal(v),null);assert.equal(document.activeElement,trigger);assert.notEqual(document.documentElement.style.overflow,'hidden');assert.notEqual(v.host.getAttribute('aria-hidden'),'true');assert.equal(v.calls.summary.length,before);assert.equal(v.calls.detail.length,1);assert.equal(v.host.querySelector('select[aria-label="Allocation GROUP / LEAF"]').value,'');
+}));
+test('Dialog Tab focus guards keep keyboard traversal within its contents',()=>view({},async v=>{
+    await openRow(v,'Material');const dialog=modal(v),guards=[...v.root.querySelectorAll('[data-headlessui-focus-guard]')];assert.ok(guards.length>=2);
+    guards.at(-1).focus();await v.flush();assert.ok(dialog.contains(document.activeElement));
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));guards[0].focus();await v.flush();assert.ok(dialog.contains(document.activeElement));
+}));
+test('Row scope never inherits global GROUP; current month/account are preserved',()=>view({},async v=>{
+    await choose(v,'Allocation GROUP / LEAF',id(1));await choose(v,'Payment Account',id(20));v.host.querySelector('[data-month]').click();await v.flush();
+    assert.equal(v.calls.detail.length,0);await openRow(v,'Bahan A');assert.deepEqual(v.calls.detail[0],{month:'2026-12',accountId:id(20),rootAllocationId:id(3),limit:50});
+    await click(v,'Tutup');await click(v,'Lihat transaksi scope ini');assert.deepEqual(v.calls.detail[1],{month:'2026-12',accountId:id(20),rootAllocationId:id(1),limit:50});assert.match(modal(v).querySelector('.detail-scope').textContent,/Belanja/);
+}));
+test('Closing while loading aborts detail and ignores late results after another LEAF opens',async()=>{
+    let resolve;await view({detail:q=>q.rootAllocationId===id(3)?new Promise(r=>resolve=()=>r(cashOutDetailFixture(q))):Promise.resolve(cashOutDetailFixture(q))},async v=>{
+        await openRow(v,'Bahan A');assert.match(modal(v).textContent,/Memuat transaksi Cash Out/);assert.equal(modal(v).querySelector('.transaction-table'),null);assert.equal(modal(v).querySelector('.transaction-modal-body').getAttribute('aria-busy'),'true');
+        const signal=v.calls.detailSignals[0];await click(v,'Tutup');assert.equal(signal.aborted,true);await openRow(v,'Konten');assert.equal(modal(v).querySelectorAll('tbody tr').length,1);resolve();await v.flush();
+        assert.match(modal(v).querySelector('.detail-scope').textContent,/Konten/);assert.match(modal(v).querySelector('.detail-totals').textContent,/Rp400/);assert.ok(modal(v).querySelector('a').getAttribute('href').endsWith(id(104)));
+    });
+});
+for(const changed of ['month','allocation','account'])test('Global '+changed+' change closes pending modal without issuing a replacement detail request',async()=>{
+    let resolve;await view({detail:q=>new Promise(r=>resolve=()=>r(cashOutDetailFixture(q)))},async v=>{
+        await openRow(v,'Material');const signal=v.calls.detailSignals[0];
+        if(changed==='month'){v.host.querySelector('[data-month]').click();await v.flush();}else await choose(v,changed==='allocation'?'Allocation GROUP / LEAF':'Payment Account',id(changed==='allocation'?3:21));
+        assert.equal(signal.aborted,true);assert.equal(modal(v),null);assert.equal(v.calls.detail.length,1);resolve();await v.flush();assert.equal(modal(v),null);assert.equal(v.root.querySelector('.transaction-table'),null);
+    });
+});
+test('Opening a new scope resets a previously paged modal to the first cursor',()=>view({detail:q=>cashOutDetailFixture(q,{records:manyCashOutRecords(101)})},async v=>{
+    await openRow(v,'Material');await click(v,'Next');await click(v,'Next');assert.match(modal(v).querySelector('.report-pagination').textContent,/Halaman 3/);await click(v,'Tutup');await openRow(v,'Bahan A');assert.equal(v.calls.detail.at(-1).cursor,undefined);assert.match(modal(v).querySelector('.report-pagination').textContent,/Halaman 1/);assert.equal([...modal(v).querySelectorAll('button')].find(b=>b.textContent==='Previous').disabled,true);
+}));
+for(const outcome of ['401','403','unmount','session'])test('Pending modal '+outcome+' clears private rows, closes and cannot restore stale state',async()=>{
+    let resolve,reject;await view({detail:()=>new Promise((r,j)=>{resolve=r;reject=j;})},async v=>{
+        await openRow(v,'Bahan A');const signal=v.calls.detailSignals[0];
+        if(outcome==='401'||outcome==='403'){reject(new ApiError(+outcome,'REQUEST_ERROR','PRIVATE'));await v.flush();assert.equal(modal(v),null);assert.equal(v.root.querySelector('.report-kpis'),null);if(outcome==='401')assert.equal(v.calls.routes.at(-1).name,'login');}
+        else{if(outcome==='unmount')v.unmount();else v.auth.sessionEpoch++;await v.flush();assert.equal(signal.aborted,true);resolve(cashOutDetailFixture({month:'2026-11',rootAllocationId:id(3),limit:50}));await v.flush();assert.equal(modal(v),null);}
+        assert.equal(document.querySelector('[role="dialog"]'),null);assert.notEqual(document.documentElement.style.overflow,'hidden');assert.ok(!v.root.textContent.includes('PRIVATE'));
+    });
+});
+test('Modal responsive layout uses reliable Headless container classes and a separately scrollable body/table',()=>{
+    const t=descriptor.template.content,css=descriptor.styles[0].content;assert.match(t,/max-w-\[920px\]/);assert.match(t,/max-h-\[85vh\]/);assert.match(t,/DialogPanel[^>]*flex-col[^>]*overflow-hidden/);assert.match(css,/transaction-modal-body\{min-height:0;overflow-y:auto/);assert.match(css,/transaction-modal-footer[^}]*flex-shrink:0/);assert.match(css,/@media\(max-width:767px\).*transaction-modal-header/);assert.doesNotMatch(t,/<section[^>]*transaction-panel/);
+});
+test('Pagination controls stay mounted while awaiting a cursor page, and closing cancels it',async()=>{
+    let finish;await view({detail:q=>q.cursor?new Promise(r=>finish=()=>r(cashOutDetailFixture(q,{records:manyCashOutRecords()}))):cashOutDetailFixture(q,{records:manyCashOutRecords()})},async v=>{
+        await openRow(v,'Bahan A');const next=[...modal(v).querySelectorAll('button')].find(b=>b.textContent==='Next');next.focus();next.click();await v.flush();
+        assert.equal([...modal(v).querySelectorAll('button')].find(b=>b.textContent==='Next'),next);assert.equal(next.disabled,true);assert.equal(modal(v).querySelector('.transaction-table'),null);const signal=v.calls.detailSignals.at(-1);
+        await click(v,'Tutup');assert.equal(signal.aborted,true);finish();await v.flush();assert.equal(modal(v),null);
+    });
 });

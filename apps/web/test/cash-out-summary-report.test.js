@@ -126,14 +126,16 @@ test('Mount/start is idempotent: one Summary, metadata-only hierarchy and all-st
     assert.deepEqual(v.calls.summary, [{ month }]); assert.equal(v.calls.detail.length, 0); assert.equal(v.calls.hierarchy, 1);
     assert.deepEqual(v.calls.accounts, [{ type: 'ALL', status: 'ALL', page: 0 }]); assert.equal(v.state.summary.totals.totalCashOut, 1000);
 });
-test('Allocation filter loads Summary and detail once; month/account preserve selection and reset cursor', async () => {
+test('Global filters update Summary and close detail without automatically opening another scope', async () => {
     const v = setup({ detail: async q => cashOutDetailFixture(q, { records: manyCashOutRecords() }) }); await v.workspace.start();
-    await v.workspace.setFilters({ rootAllocationId: id(2) }); assert.equal(v.calls.summary.length, 2); assert.equal(v.calls.detail.length, 1);
-    await v.workspace.next(); assert.equal(v.state.page, 2); assert.ok(v.calls.detail.at(-1).cursor);
-    await v.workspace.setFilters({ month: '2026-12' }); assert.equal(v.state.page, 1); assert.equal(v.calls.detail.at(-1).cursor, undefined);
-    assert.equal(v.calls.detail.at(-1).rootAllocationId, id(2));
-    await v.workspace.setFilters({ accountId: id(20) }); assert.equal(v.calls.summary.at(-1).accountId, id(20)); assert.equal(v.calls.detail.at(-1).accountId, id(20));
-    const count = v.calls.summary.length; await v.workspace.setFilters({ accountId: id(20) }); assert.equal(v.calls.summary.length, count);
+    await v.workspace.setFilters({ rootAllocationId: id(2) }); assert.equal(v.calls.summary.length, 2); assert.equal(v.calls.detail.length, 0);
+    await v.workspace.openTransactions(id(2)); await v.workspace.next(); assert.equal(v.state.page, 2); assert.ok(v.calls.detail.at(-1).cursor);
+    const count = v.calls.detail.length;
+    await v.workspace.setFilters({ month: '2026-12' }); assert.equal(v.state.page, 1); assert.equal(v.state.detailScope, null); assert.equal(v.state.detail, null); assert.equal(v.calls.detail.length, count);
+    await v.workspace.openTransactions(id(2)); assert.equal(v.calls.detail.at(-1).month, '2026-12'); assert.equal(v.calls.detail.at(-1).cursor, undefined);
+    await v.workspace.setFilters({ accountId: id(20) }); assert.equal(v.calls.summary.at(-1).accountId, id(20)); assert.equal(v.state.detailScope, null);
+    await v.workspace.openTransactions(id(2)); assert.equal(v.calls.detail.at(-1).accountId, id(20));
+    const summaries = v.calls.summary.length; await v.workspace.setFilters({ accountId: id(20) }); assert.equal(v.calls.summary.length, summaries);
 });
 test('Node action only loads detail; Summary KPI stays authoritative; Previous uses retained cursor history', async () => {
     const v = setup({ detail: async q => cashOutDetailFixture(q, { records: manyCashOutRecords(101) }) }); await v.workspace.start();
@@ -145,7 +147,7 @@ test('Node action only loads detail; Summary KPI stays authoritative; Previous u
 });
 test('Refresh loads report, active detail and both catalogs once, without clearing off-first-page selected account', async () => {
     const v = setup({ accounts: async q => ({ items: [cashOutAccounts()[q.page === 0 ? 0 : 1]], hasNext: q.page === 0 }) });
-    await v.workspace.start(); await v.workspace.loadAccounts(); await v.workspace.setFilters({ accountId: id(21), rootAllocationId: id(2) });
+    await v.workspace.start(); await v.workspace.loadAccounts(); await v.workspace.setFilters({ accountId: id(21), rootAllocationId: id(2) }); await v.workspace.openTransactions(id(2));
     const counts = [v.calls.summary.length, v.calls.detail.length, v.calls.hierarchy, v.calls.accounts.length];
     await v.workspace.refresh(); assert.deepEqual([v.calls.summary.length, v.calls.detail.length, v.calls.hierarchy, v.calls.accounts.length], counts.map(n => n + 1));
     assert.equal(v.state.filters.accountId, id(21)); assert.equal(v.state.selectedAccount.id, id(21)); assert.equal(v.calls.accounts.at(-1).page, 0);
@@ -194,7 +196,7 @@ test('Loaded old financial values disappear immediately under changed month labe
     const run = v.workspace.setFilters({ month: '2026-12' });
     assert.equal(v.state.filters.month, '2026-12'); assert.equal(v.state.summary, null); assert.equal(v.state.detail, null); assert.equal(v.state.page, 1);
     wait.resolve(cashOutSummaryFixture({ month: '2026-12' })); await run;
-    assert.equal(v.state.summary.month, '2026-12'); assert.equal(v.state.detail.month, '2026-12');
+    assert.equal(v.state.summary.month, '2026-12'); assert.equal(v.state.detail, null); assert.equal(v.state.detailScope, null);
 });
 test('Unabortable catalog completions cannot restore metadata after a session reset', async () => {
     const h = deferred(), a = deferred(), v = setup({ hierarchy: () => h.promise, accounts: () => a.promise });

@@ -240,10 +240,9 @@ export function createCashOutSummaryWorkspace({ auth, router, state, readSummary
         setFilters(change) {
             const next = { ...state.filters, ...change }; cashOutSummaryQuery(next);
             if (Object.keys(next).every(k => next[k] === state.filters[k]) || !allowed()) return;
-            const scope = next.rootAllocationId !== state.filters.rootAllocationId ? next.rootAllocationId || null : state.detailScope;
             if (next.accountId !== state.filters.accountId) state.selectedAccount = state.accounts.find(a => a.id === next.accountId) ?? null;
             state.filters = next; clearDetail();
-            return Promise.all([loadSummary(), ...(scope !== null ? [loadDetail(scope)] : [])]);
+            return loadSummary();
         },
         refresh() {
             if (!allowed() || state.loading || state.detailLoading || state.accountLoading || state.allocationLoading) return;

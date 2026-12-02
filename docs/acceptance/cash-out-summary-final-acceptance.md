@@ -261,3 +261,39 @@ No product correctness defect was reproduced in these checks; none was silently 
 Recommendation: retain the passing functional evidence, complete the genuine screenshot/workflow checklist in an isolated full application environment, document and reproduce any discovered defect without widening scope, then seek visual/functional closure separately. Do **not** mark the whole feature fully accepted now, and do **not** relabel production performance readiness as PASS because the bounded smoke succeeded.
 
 Repository state at completion of acceptance verification, before evidence finalization: only `docs/acceptance/cash-out-summary-final-acceptance.md` was untracked, with no tracked modifications or staged files. Branch/HEAD matched the baseline. Whitespace checks covered the new document. Evidence finalization may commit this document alone; it does not change the audited application baseline or close the pending visual/browser/performance gates. No push is authorized.
+
+
+## Phase 6E.6V.1 workflow addendum — modal review pending
+
+The preceding fixture, monetary, smoke, source hashes and test counts describe the original acceptance baseline a376218 and are retained as historical evidence. The present frontend UX task starts from `main` / `047b48a219ecd3f77caccd62dabe1a768894221b`. It changes the transaction presentation and request lifecycle only; backend/financial/API/CSV implementations remain unchanged. The 600-transaction MongoDB smoke and its private artifacts were not recreated for this UX change. Historical frontend hashes must not be represented as hashes of the modified modal implementation.
+
+Current workflow supersedes the inline-detail instructions in sections 5 and 8: choose the Summary filters, then explicitly open View Transactions on a GROUP/LEAF or “Lihat transaksi scope ini”. A centered Transaksi Cash Out dialog displays that clicked scope (or the global root), the active month, backend totals and the existing 50-row cursor table. Row actions preserve month/account without changing the main root filter. Global filter changes close the dialog and invalidate its old data; they no longer open detail automatically. Modal closing preserves the main report filters and CSV scope.
+
+Headless UI supplies focus trap/return, initial X focus, accessible title/description, Escape/outside-close, background inertness and scroll locking. Header/footer are stable within a 920px / 85vh responsive panel; body/table have separate safe scrolling. X and footer Tutup remain available while loading or on error. Closing, session reset or unmount aborts/invalidate detail work so late results cannot reopen the dialog. The exact detail DTO, identities, authoritative money/counts and separate-snapshot limitations remain unchanged.
+
+The browser access host is still unavailable. **VISUAL = PENDING; BROWSER INTERACTIONS = NOT VERIFIED; OS DOWNLOAD COMPLETION = NOT VERIFIED; FULL FEATURE CLOSURE = PENDING; PRODUCTION PERFORMANCE = BLOCKED.** Real Headless components are mounted in jsdom tests, which establish accessibility/lifecycle semantics and do not establish visual geometry or a successful browser workflow.
+
+Additional genuine screenshot/interaction targets, not captured files:
+
+- `modal-group-desktop.png`: at 1440×900, open Nested/Material (whichever actually exists in the isolated fixture); confirm its real label/month, backend totals, all descendant LEAF rows, centered width, 85vh containment and fixed header/footer. Do not invent or rename categories.
+- `modal-leaf-combined.png`: select a real account/month, open one LEAF row, verify the clicked ID rather than the global GROUP is requested. Close with X, Tutup and Escape; each should return keyboard focus to its original opener without changing filters.
+- `modal-pagination.png`: navigate Next/Previous on a populated scope, verify first-page reset after close/reopen, stable controls during loading, complete backend totals and unchanged Transaction Detail targets. Keep all labels/IDs accessible at narrow widths.
+- `modal-mobile-390x844.png` and `modal-mobile-360x800.png`: verify viewport fit, body vertical/table horizontal scrolling, readable amounts, reachable pagination/close and background scroll lock.
+- `modal-keyboard-and-errors.png`: Tab/Shift+Tab stay inside the modal; no extra outer focus ring; Escape closes. Controlled delayed/error/empty responses must not show old rows. Filter/session changes close/cancel old modal data; late responses must not reappear. Main KPI/chart and CSV scope remain unchanged.
+
+Do not replace the old screenshots with mock markup or erase the original financial evidence. Recheck the full genuine browser/catalog/Transaction Detail/download workflow after the modal visual review; this addendum does not close the outstanding acceptance gates.
+
+
+Fresh verification on 2026-12-02 (Asia/Jakarta), baseline 047b48a: Cash Out Summary 152 PASS / 0 FAIL (88 service + 64 mounted view); existing Reporting frontend 276 PASS; router/session 57 PASS; existing CSV download suites 140 PASS; full frontend 1,714 PASS (1,713 Node + 1 mounted DOM helper); workspace 4,613 PASS (API 2,878 + frontend 1,714 + shared money 21). Suites overlap; all final failures/skips/cancellations are zero. Three changed JS files passed syntax checks; Vue SFC/scoped styles compile in tests and the production build. Web build PASS with existing large-chunk warning: 522.53 kB minified JS / 144.83 kB gzip; CSS 126.96 kB / 18.60 kB gzip. Whitespace checks PASS. Browser visual/interaction review remains PENDING. No database operations or backend/CSV-contract changes were made for this modal task.
+
+
+Final modal review status (functional evidence only):
+
+| Gate | Status |
+|---|---|
+| MODAL FUNCTIONAL | PASS |
+| VISUAL INTERACTION | PENDING |
+| BROWSER DOWNLOAD | Not newly verified |
+| Production performance | BLOCKED separately |
+
+The existing Vite application-chunk warning remains 522.53 kB. No screenshots or actual browser interaction evidence were captured, and this modal commit does not close the outstanding visual/browser acceptance gates.

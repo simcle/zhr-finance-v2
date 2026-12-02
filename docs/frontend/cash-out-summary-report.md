@@ -27,13 +27,13 @@ Rupiah formatting reuses formatRupiah and accepts safe integers only. BigInt is 
 
 ## Transaction drill-down
 
-Selecting a GROUP/LEAF filter loads that scope's Summary and first detail page. A table's View Transactions action loads details for that node without changing the Summary KPI scope. “Lihat transaksi scope ini” opens the current Summary scope, including All Allocations.
+Selecting a GROUP/LEAF filter refreshes that scope's Summary and closes any previous transaction modal. A table's View Transactions action opens the centered **Transaksi Cash Out** modal for that node without changing the Summary KPI scope. “Lihat transaksi scope ini” opens the same modal for the current Summary filters, including All Allocations. The subtitle uses available current Allocation metadata (or the original ID fallback) and the active WIB month. No metadata fields are added to the detail API.
 
 Detail rows consume exactly transactionId, transactionNo, type, status, postedAt, transactionAt, amount, accountId and allocationId. No additional response descriptions, account names or GROUP context are expected. Authorized catalog/Summary labels may be displayed separately, with full copyable payment Account and Allocation IDs always retained. Full transaction numbers remain in the DOM, title and accessible label while CSS keeps long numbers on one line. The Detail action links to the existing `financial-transaction-detail` route with the original transaction ID. Descriptions remain in Transaction Detail.
 
 Page size is 50. Next uses the server nextCursor, Previous uses retained prior request cursors, and end-of-list follows hasMore. No offset paging, total-page count or financial summation of loaded pages is introduced. Complete scope totals in the detail response remain independent of its returned page.
 
-Month/account changes preserve valid selected filters, cancel old report requests and reset detail pagination. Allocation changes choose the new GROUP/LEAF scope; clearing that filter closes the old detail panel. Refresh reloads Summary, both catalogs and an open detail scope once, resetting to its first page. Repeated refresh/start/next actions are guarded while busy.
+Changing month, account or Allocation preserves the selected Summary filters, cancels the old detail request, closes the modal and resets its cursor history. A filter change does not automatically fetch or reopen detail. Each explicit modal opening clears old rows and starts at page one; a row action uses the clicked ID with the current month/account, while the global action uses the current rootAllocationId. Closing does not change any Summary filter or reload Summary. Refresh retains its existing Summary/catalog behavior and, if invoked with an open scope, reloads that scope from its first page. The background page is inert while the modal is open. Repeated refresh/start/next actions remain guarded while busy.
 
 Summary and detail display their own month, hierarchy revision, snapshot and cutoff. Different authoritative values are retained; a revision or same-scope totals difference produces a concise notice. Independent requests/pages are never described as a frozen snapshot. No client adjustment forces a later detail total to equal an older KPI.
 
@@ -43,7 +43,7 @@ Summary/detail GETs use same-origin credentials, no-store, native AbortSignal ca
 
 Filter transitions clear old financial content before loading new data. Loading skeletons, successful zero results, absent labels, independent detail errors, integrity/invalid-response errors, unavailable scopes and network failures remain distinct. Raw backend/database messages are not shown. A current 401 clears state and invalidates the existing session; 403 clears financial/catalog data and displays denial. A stale response cannot invalidate a newer session. Unmount aborts report requests and prevents all pending completions from restoring state.
 
-The page uses a centered 1100px maximum width, compact 8px panels, existing Slate/blue tokens, 40px controls and visible keyboard focus. Filters/chart/KPIs stack on narrow screens. Tables scroll horizontally when their readable full-ID columns require it. No global styles or shared-control contracts changed. No animation, chart dependency, posting control or CSV control was added.
+The main page uses a centered 1100px maximum width, compact 8px panels, existing Slate/blue tokens, 40px controls and visible keyboard focus. Filters/chart/KPIs stack on narrow screens. Tables scroll horizontally when their readable full-ID columns require it. No global styles or shared-control contracts changed. No animation, chart dependency, posting control or CSV control was added.
 
 ## Verification
 
@@ -108,3 +108,31 @@ CSV bytes are opaque backend data: the browser never aggregates transactions, re
 Mounted page tests exercise filter forwarding, no pagination/collapse leakage, valid zero export, duplicate protection, all cancellation transitions, independent errors, role/session rejection and the real fetch → Blob → temporary link lifecycle with byte equality. Existing shared export regressions remain required. Visual review of the new control is **PENDING**; mounted DOM/CSS assertions are not a browser screenshot. No new dependency, frontend financial calculation or production-performance acceptance is introduced. See the [CSV backend schema, limits and verification](../api/cash-out-summary-reporting.md#phase-6e5--summary-csv-export).
 
 Fresh Phase 6E.5 verification (2026-12-02): Cash Out frontend 134 PASS / 0 FAIL, including 46 mounted view cases; full frontend 1,696 PASS / 0 FAIL, including the existing mounted DOM helper. Full workspace 4,595 PASS / 0 FAIL; production builds and syntax passed. Web output is 521.74 kB minified JS / 144.46 kB gzip, retaining the pre-existing >500 kB warning. The initial concurrent run's existing timer-sensitive export cleanup assertion passed unchanged in the standalone frontend rerun and sequential workspace regression. No actual rendered browser visual acceptance is claimed.
+
+
+## Phase 6E.6V.1 — Transaction drill-down modal
+
+The inline transaction section is replaced by Headless UI Dialog, DialogPanel, DialogTitle and DialogDescription, following the existing AccountFormDialog/Allocation dialog pattern. No new modal framework/component dependency is introduced. The main header, filters, three KPI cards, donut, hierarchy, Refresh and Download CSV remain in place.
+
+The panel has a responsive 920px maximum width and 85vh maximum height. Static Tailwind classes style the teleported Headless containers reliably; native children keep scoped styles. Header and footer do not shrink, the body scrolls vertically and the existing table scrolls horizontally on narrow screens. Page controls stay mounted and disabled during loading so cursor navigation does not remove the focused button. The footer's Tutup action stays available in loading, empty and error states.
+
+The dialog has an accessible title and scope/month description. Its X receives initial focus. X, Tutup, Escape and the existing Headless outside-click convention close it. Headless UI provides Tab trapping, background inertness, scroll locking and focus restoration to the opener when it is still present. No global focus styles or unrelated dialog behavior changed. The close action clears rows/error/loading/cursor state, aborts the active detail request and invalidates its generation. Late success or error cannot restore or reopen the modal. Session reset/denial and unmount retain the same guards and cleanup.
+
+The approved nine detail row fields, 50-row cursor pages, ordering, authoritative totals, full identifiers, original Transaction Detail links and independent snapshot notice remain intact. GROUP descendant and LEAF scope come from the backend; no client rollup or policy recalculation is added. Existing catalog/Summary labels are conveniences only. The Allocation LEAF column remains available for GROUP drill-down identification. CSV still exports the main Summary filters through the unchanged download logic; opening/closing or paging a modal does not alter its export scope.
+
+The updated tests mount the real Headless Dialog and assert GROUP/LEAF/global scopes, selected month/account, totals, no inline duplicate, Next/Previous/history reset, all close actions, initial/returned focus, Tab guards, background locking, stale request rejection, session expiration/denial and unmount cleanup. jsdom verifies semantics and lifecycle, not geometry or actual browser interaction. Browser discovery again returned an unavailable access host: **modal visual/interaction review remains PENDING**. No genuine screenshots or new visual acceptance are claimed. The earlier 6E.4/6E.5 evidence remains historical; current modal verification is recorded below after fresh regression.
+
+
+Fresh verification on 2026-12-02 (Asia/Jakarta), baseline 047b48a: Cash Out Summary 152 PASS / 0 FAIL (88 service + 64 mounted view); existing Reporting frontend 276 PASS; router/session 57 PASS; existing CSV download suites 140 PASS; full frontend 1,714 PASS (1,713 Node + 1 mounted DOM helper); workspace 4,613 PASS (API 2,878 + frontend 1,714 + shared money 21). Suites overlap; all final failures/skips/cancellations are zero. Three changed JS files passed syntax checks; Vue SFC/scoped styles compile in tests and the production build. Web build PASS with existing large-chunk warning: 522.53 kB minified JS / 144.83 kB gzip; CSS 126.96 kB / 18.60 kB gzip. Whitespace checks PASS. Browser visual/interaction review remains PENDING. No database operations or backend/CSV-contract changes were made for this modal task.
+
+
+Final modal review status (functional evidence only):
+
+| Gate | Status |
+|---|---|
+| MODAL FUNCTIONAL | PASS |
+| VISUAL INTERACTION | PENDING |
+| BROWSER DOWNLOAD | Not newly verified |
+| Production performance | BLOCKED separately |
+
+The existing Vite application-chunk warning remains 522.53 kB. No screenshots or actual browser interaction evidence were captured, and this modal commit does not close the outstanding visual/browser acceptance gates.
