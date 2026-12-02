@@ -1,5 +1,5 @@
 import { BSON, ObjectId } from 'mongodb';
-import { reportSnapshot } from './report-export-budget.js';
+import { reportSnapshot, reportWait } from './report-export-budget.js';
 import { parseCashOutTransactionsQuery, createCashOutTransactionsPage } from './cash-out-summary-transactions-domain.js';
 import {
     CASH_OUT_SUMMARY_LIMITS, CashOutSummaryLimitError, CashOutSummaryNotFoundError,
@@ -94,21 +94,31 @@ export class CashOutSummaryReadRepository {
         return this.#read(parseCashOutTransactionsQuery(query), true);
     }
 
-    async #read(parsed, transactions) {
+    async readForExport(query = {}, context) {
+        return this.#read(parseCashOutSummaryQuery(query), false, context);
+    }
+
+    async #read(parsed, transactions, context = null) {
         const cutoff = new Date(this.now().getTime());
         if (!Number.isFinite(cutoff.getTime())) summaryInvalid();
         // Summary and detail use this same validation path and one read snapshot.
-        return reportSnapshot(this.client, null, async session => {
+        return reportSnapshot(this.client, context, async session => {
             // Retry-local state: callback retries cannot reuse partial totals/caches.
-            const options = { session, maxTimeMS: 5000 }, aggregateOptions = { ...options, allowDiskUse: false, batchSize: 25 };
+            const options = context ? context.options(session) : { session, maxTimeMS: 5000 }, aggregateOptions = { ...options, allowDiskUse: false, batchSize: 25 };
             let inputBytes = 0, nodeCount = 0, monthlyCount = 0, historyCount = 0;
             const input = row => {
+                context?.input(row);
                 inputBytes += BSON.calculateObjectSize(row);
                 if (inputBytes > this.limits.inputBytes) throw new CashOutSummaryLimitError();
             };
             const scan = async (cursor, kind, accept) => {
                 try {
-                    for await (const row of cursor) {
+                    const iterator = cursor[Symbol.asyncIterator]();
+                    while (true) {
+                        const next = await reportWait(context, iterator.next());
+                        if (next.done) break;
+                        context?.check();
+                        const row = next.value;
                         if (kind === 'nodes' && ++nodeCount > this.limits.nodes ||
                             kind === 'monthly' && ++monthlyCount > this.limits.monthlyTransactions ||
                             kind === 'history' && ++historyCount > this.limits.historyRows) throw new CashOutSummaryLimitError();
@@ -116,7 +126,7 @@ export class CashOutSummaryReadRepository {
                     }
                 } finally { await cursor.close(); }
             };
-            const control = await this.control.findOne({ _id: 'GLOBAL' }, { ...options, projection: { revision: 1, fenceVersion: 1 } });
+            const control = await reportWait(context, this.control.findOne({ _id: 'GLOBAL' }, { ...options, projection: { revision: 1, fenceVersion: 1 } }));
             if (control) input(control);
             const nodes = [];
             await scan(this.allocations.find({}, { ...options, projection: NODE_FIELDS, batchSize: 25 }).limit(this.limits.nodes + 1), 'nodes', row => nodes.push(row));
@@ -148,6 +158,7 @@ export class CashOutSummaryReadRepository {
             }
             const summaryReport = summary.finish(this.now().toISOString());
             const report = page ? page.finish(summaryReport) : summaryReport;
+            context?.check();
             if (Buffer.byteLength(JSON.stringify(report), 'utf8') > this.limits.outputBytes) throw new CashOutSummaryLimitError();
             return report;
         });

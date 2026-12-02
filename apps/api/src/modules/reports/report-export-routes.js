@@ -6,9 +6,10 @@ import {AccountBalanceQueryError,AccountBalanceDataError} from './account-balanc
 import {AccountMovementQueryError,AccountMovementDataError,AccountMovementNotFoundError} from './account-movement-read-repository.js';
 import {AllocationReportQueryError,AllocationReportDataError,AllocationReportNotFoundError,AllocationReportLimitError} from './allocation-report-read-repository.js';
 import {AllocationMovementQueryError,AllocationMovementDataError,AllocationMovementNotFoundError,AllocationMovementTargetError} from './allocation-movement-read-repository.js';
-const queries=[CashFlowQueryError,AccountBalanceQueryError,AccountMovementQueryError,AllocationReportQueryError,AllocationMovementQueryError,AllocationMovementTargetError];
-const missing=[AccountMovementNotFoundError,AllocationReportNotFoundError,AllocationMovementNotFoundError];
-const corrupt=[CashFlowDataError,AccountBalanceDataError,AccountMovementDataError,AllocationReportDataError,AllocationMovementDataError];
+import {CashOutSummaryQueryError,CashOutSummaryDataError,CashOutSummaryNotFoundError,CashOutSummaryLimitError} from './cash-out-summary-domain.js';
+const queries=[CashFlowQueryError,AccountBalanceQueryError,AccountMovementQueryError,AllocationReportQueryError,AllocationMovementQueryError,AllocationMovementTargetError,CashOutSummaryQueryError];
+const missing=[AccountMovementNotFoundError,AllocationReportNotFoundError,AllocationMovementNotFoundError,CashOutSummaryNotFoundError];
+const corrupt=[CashFlowDataError,AccountBalanceDataError,AccountMovementDataError,AllocationReportDataError,AllocationMovementDataError,CashOutSummaryDataError];
 export function exportError(error){
     if(error instanceof ReportExportError){
         const statuses={VALIDATION_ERROR:400,EXPORT_DATA_INVALID:500,EXPORT_TOO_LARGE:503,EXPORT_TIMEOUT:503,EXPORT_CANCELLED:499,EXPORT_USER_BUSY:429,EXPORT_CAPACITY_BUSY:503};
@@ -16,12 +17,12 @@ export function exportError(error){
     }
     if(queries.some(type=>error instanceof type))return{status:400,code:'VALIDATION_ERROR'};
     if(missing.some(type=>error instanceof type))return{status:404,code:'NOT_FOUND'};
-    if(error instanceof AllocationReportLimitError)return{status:503,code:'EXPORT_TOO_LARGE'};
+    if(error instanceof AllocationReportLimitError||error instanceof CashOutSummaryLimitError)return{status:503,code:'EXPORT_TOO_LARGE'};
     return{status:500,code:corrupt.some(type=>error instanceof type)?'EXPORT_DATA_INVALID':'INTERNAL_ERROR'};
 }
 const messages={VALIDATION_ERROR:'Invalid export filters. Select a valid report scope; movement exports require one LEAF or physical account.',NOT_FOUND:'Report target not found.',EXPORT_TOO_LARGE:'Report exceeds the supported export size; no file was produced.',EXPORT_TIMEOUT:'Report export exceeded its preparation time budget.',EXPORT_CANCELLED:'Report export was cancelled.',EXPORT_USER_BUSY:'An export is already active for this user.',EXPORT_CAPACITY_BUSY:'Export capacity is busy. Try again later.'};
 export async function registerReportExportRoutes(app,{reportExports,guards,allowedOrigin}){
-    for(const report of ['cash-flow','account-balances','account-movements','allocations','allocation-movements']){
+    for(const report of ['cash-flow','account-balances','account-movements','allocations','allocation-movements',...(reportExports.repositories?.['cash-out-summary']?['cash-out-summary']:[])]){
         app.get(`/${report}/export.csv`,{
             onRequest:async(_request,reply)=>{reply.header('Cache-Control','no-store');reply.header('X-Content-Type-Options','nosniff');},
             preHandler:[guards.requireAuth,guards.authorizeRoles(USER_ROLE.ADMIN,USER_ROLE.FINANCE),async(request,reply)=>{

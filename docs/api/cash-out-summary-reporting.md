@@ -1,6 +1,6 @@
 # Cash Out Summary — JSON reporting
 
-Implements the summary portion of the approved [Phase 6E.1 design](../design/cash-out-summary-report.md), with the exact approved transaction drill-down DTO added in Phase 6E.3 (documented below). The read-only [frontend is implemented in Phase 6E.4](../frontend/cash-out-summary-report.md); CSV export remains unimplemented. This is a cash-outflow recap, not an accrual-expense or profit classification. Existing Allocation GROUP/LEAF identities are reused; no expense categories are created.
+Implements the summary portion of the approved [Phase 6E.1 design](../design/cash-out-summary-report.md), with the exact approved transaction drill-down DTO added in Phase 6E.3 (documented below). The read-only [frontend is implemented in Phase 6E.4](../frontend/cash-out-summary-report.md); Summary CSV export is implemented in Phase 6E.5 (documented below). This is a cash-outflow recap, not an accrual-expense or profit classification. Existing Allocation GROUP/LEAF identities are reused; no expense categories are created.
 
 ## Endpoint and access
 
@@ -345,3 +345,88 @@ Detail  explain.json dfd8c2536627ae493d371587c4991353f2d8fb1eaae5b7bed43bf61be85
 Both tiny explain fixtures used implicit _id indexes only. Parent reads observed COLLSCAN/blocking SORT (12 documents/0 keys/4 results); physical and Allocation joins examined 40/48 documents, 0 keys and 4 collection scans each; account validation used _id_. No new indexes were created. Pagination does not reduce these complete validation queries.
 
 Sampled test-process RSS stayed below the existing 384 MiB warning: the final console sample maximum was 156.95 MiB for Summary and 153.80 MiB for detail. These 25 ms samples are not guaranteed lifetime peaks or production memory bounds. MongoDB reported 841 MiB resident before/after each run. Functional runs used tiny fixtures only; the stopped Phase 6D.2C load matrix was not resumed. Production performance acceptance remains BLOCKED; representative index/load/memory/timeout acceptance is still outstanding.
+
+## Phase 6E.5 — Summary CSV export
+
+`GET /api/v1/reports/cash-out-summary/export.csv?month=YYYY-MM`
+
+Required `month`; optional `rootAllocationId` and `accountId`, exactly as Summary. GROUP includes itself and descendants; LEAF includes itself; account and Allocation filters intersect. All recognized Allocation statuses and inactive historical accounts remain readable. Omit optional All IDs; explicit empty IDs, arrays, pagination, collapse state and unknown parameters are invalid. ADMIN/FINANCE only; VIEWER 403, anonymous/expired session 401. Existing same-origin controls apply, with no CORS relaxation. Success and errors have `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+
+The adapter calls `CashOutSummaryReadRepository.readForExport`, using the same hierarchy, monthly parents, raw ledger cardinality, ownership, amounts, transitions, reverse identities and selected-history validation as JSON. It does not fetch paginated HTTP data or reconstruct policy entitlements. Only valid POSTED CASH_OUT contributes amounts; the one physical OUT and one LEAF OUT prove one outflow, not two expenses. Global/whole-month validation still precedes optional scope filtering. JSON Summary and drill-down DTOs remain unchanged.
+
+### CSV schema version 1
+
+Existing rectangular framing: `record_type,key,value` followed by exactly these 11 detail columns, in order:
+
+| Column | Type / meaning |
+|---|---|
+| allocationId | Text; original node ID |
+| parentId | Nullable text; current parent ID, even outside a selected subtree |
+| depth | Integer; depth relative to returned scope |
+| nodeKind | GROUP or LEAF |
+| name | Current node name |
+| status | Current node status |
+| leafCashOutRupiah | Integer for LEAF, empty for GROUP |
+| groupRollupCashOutRupiah | Integer for GROUP, empty for LEAF |
+| uniqueTransactionCount | Integer; unique transactions attributed to this node/rollup |
+| allocationEntryCount | Integer; attributed debit entries for this node/rollup |
+| shareOfFilteredTotalBps | Nullable integer; backend rounded bps of filtered total; empty at zero total |
+
+METADATA keys: schemaVersion, reportName (`cash-out-summary`), exportGeneratedAt, timezone (`Asia/Jakarta`), currency (`IDR`), month, periodStart, periodEndExclusive, cutoffExclusive, snapshotAt, dateBasis (`postedAt`), status (`POSTED`), metadataBasis and hierarchyBasis (`current`), hierarchyRevision, appliedFilters.rootAllocationId, appliedFilters.accountId, scope.kind and scope.rootAllocationId. Nullable IDs are empty quoted cells.
+
+SUMMARY keys are exactly `totals.totalCashOut`, `totals.uniqueTransactionCount` and `totals.allocationEntryCount`, once each. DETAIL rows preserve Summary hierarchy ordering. **Only LEAF monetary rows reconcile to totalCashOut.** GROUP rollups, their counts and their percentages overlap descendants and must not be summed with LEAF values. An empty period still exports the complete eligible scope with zero amounts/counts and empty shares; an empty hierarchy exports metadata/summary with no invented rows. This file is a Summary hierarchy export, not a transaction register.
+
+BigInt accumulation and checked safe-integer output conversion are inherited from Summary; unsafe input and total overflow fail closed. Money is serialized as exact integer digits, without Rp, grouping separators, decimals or floating-point recalculation. UTF-8 BOM, CRLF, fully quoted cells, doubled embedded quotes, multiline text and text-only formula defense reuse the existing encoder unchanged. A leading tab protects formula-like text; numeric cells remain numeric. Filenames use only validated report/filter IDs and generated timestamps, never free-text names.
+
+### Snapshot and operational limits
+
+One primary `readConcern: snapshot` transaction per export. Export uses the existing **single-attempt** transaction helper, not JSON's automatic callback retry loop. Every financial read in this export shares its session/transaction. A fixed exclusive cutoff bounds postedAt, not commit time. `snapshotAt` is an assembly observation time, not a reusable token. Summary, drill-down and CSV are separate requests and can observe different snapshots; late commits with older postedAt can appear in a later export with the same cutoff. Historical months retain current hierarchy classification. No historical opening/closing balance or accrual-expense claim is added.
+
+No limits were raised. Generic export controls remain 10 seconds preparation, 5 seconds configured maxTimeMS per command, 10 MiB input and 10 MiB encoded output, 10,000 generic rows, one active export/user/process and two/API process. Cash Out's stricter existing limits also apply: 1,000 global nodes, 10,000 monthly parents, 10,000 combined history rows, 10 MiB input and 2 MiB assembled Summary JSON. Cursor batches remain 25 with allowDiskUse false. A smaller active limit wins; scope selection does not bypass global integrity or caps. Admission is process-local, not distributed across API instances.
+
+All validation/encoding completes before attachment headers or bytes are sent. Query errors: 400 VALIDATION_ERROR; unknown requested target: 404 NOT_FOUND; integrity/unsafe/overflow: 500 EXPORT_DATA_INVALID; size/cap rejection: 503 EXPORT_TOO_LARGE; preparation deadline: 503 EXPORT_TIMEOUT; cancellation: 499 EXPORT_CANCELLED; same-user busy: 429 EXPORT_USER_BUSY; process capacity: 503 EXPORT_CAPACITY_BUSY. Unexpected errors are sanitized as 500 INTERNAL_ERROR. Error responses are JSON with requestId and no successful CSV attachment. Cursors/sessions close on failure/cancellation; capacity remains leased until response completion/close. The driver's commit operation must settle before session cleanup, so a deadline is a rejection boundary, not a guaranteed instant transport shutdown. Disconnect after headers may not be convertible to JSON; a truncated transfer is never classified as successful.
+
+### Reproducible verification
+
+```sh
+node --test apps/api/test/cash-out-summary-export.test.js
+node --test apps/api/test/report-export*.test.js
+node --test apps/api/test/cash-out-summary-domain.test.js apps/api/test/cash-out-summary-read-*.test.js
+node --test apps/api/test/cash-out-summary-transactions*.test.js
+node --test apps/api/integration/cash-out-summary-export.integration.mjs
+```
+
+The opt-in MongoDB command requires NODE_ENV=test, absolute owner-only `ZHR_REPORTING_TEST_CONFIG`, an explicitly pinned test-only `ZHR_REPORTING_TEST_URI`, and a fresh `ZHR_REPORTING_TEST_DATABASE=zhr_p6e5_cash_out_csv_test_<32 hex>` with matching `ZHR_REPORTING_WRITE_APPROVAL`. It uses the existing repository isolation verifier, rejects common live-database environment overrides, verifies deployment fingerprint/principal and namespace absence before writing, then reserves/owns collection UUIDs and owner record. Only tiny synthetic fixtures in that new namespace may be reset. No financial posting endpoints, production/staging collections, new indexes or dependencies. Private results/explain evidence stays in the ignored owner-only namespace directory, never committed as database dumps or credentials. Default tests do not launch MongoDB.
+
+Focused tests cover the public CSV allowlist, reconciliation, filters/statuses, exact amounts, WIB/cutoff boundaries, corrupt financial/hierarchy references, read/history/input/output caps, encoder byte ceiling, formula/escaping, deadlines, cancellation, shared capacity and authorization. Tiny real fixtures verify actual snapshot commands, read-only fingerprints, cleanup and a deliberately intervening synthetic commit. Output-byte overflow and simultaneous admission are deterministic focused tests; they are not claimed to be natural load failures. Functional success does not certify production performance, sustained concurrency, slow-client behavior or natural database timeout enforcement. Existing full-history validation/materialization costs remain, fixture explain uses COLLSCAN/blocking SORT, and production performance acceptance remains **BLOCKED separately**. Browser visual acceptance is a separate gate.
+
+### Phase 6E.5 verified results
+
+Fresh verification on 2026-12-02 (Asia/Jakarta), `main` baseline `f69f6ac859081984cc6e6270b7cb3d2332de6499`:
+
+| Check | PASS | FAIL |
+|---|---:|---:|
+| New Cash Out Summary CSV focused | 52 | 0 |
+| CSV real MongoDB integration | 33 | 0 |
+| Existing Summary focused | 133 | 0 |
+| Existing drill-down focused | 146 | 0 |
+| Existing five Reporting read suites | 356 | 0 |
+| Existing Export regression | 119 | 0 |
+| Combined new/existing API Export | 171 | 0 |
+| Frontend Cash Out Summary service + mounted view | 134 | 0 |
+| API regression | 2,878 | 0 |
+| Frontend regression, including mounted DOM helper | 1,696 | 0 |
+| Workspace regression | 4,595 | 0 |
+
+Counts overlap. Integration comprises 32 child scenarios plus the parent. Workspace is API 2,878 + frontend Node 1,695 + mounted DOM 1 + shared money 21. Final runs report zero skips/cancellations. API, web and contracts builds passed; syntax checks passed for all 10 changed/new JS/MJS files. Web's existing >500 kB chunk warning remains (521.74 kB minified, 144.46 kB gzip); no chunk/dependency redesign was attempted. One initial concurrent regression run hit the existing Cash Flow mounted export test's timer-sensitive URL-revocation assertion. The subsequent standalone frontend and sequential workspace runs passed unchanged; this is not represented as a financial or MongoDB failure.
+
+The verified owned namespace was `zhr_p6e5_cash_out_csv_test_449f4cada98a5f20c69a65471c9f6c46`. It recorded 33 matching before/after read-only fingerprints and no leaked sessions/cursors. The deliberately intervening synthetic commit is tested separately: the first CSV retained revision 8 / total 1,000, and the next request saw revision 9 / total 1,010 at the same cutoff. No repeatable cross-request snapshot is implied. Command monitoring includes transaction completion commands on MongoDB's admin database as well as reads against the owned fixture database.
+
+Private evidence SHA-256, retained under `infra/m033b/.local/<namespace>/`:
+
+```text
+results.json 222dafaa2b011f37c72b4f2524743ef12b68f9fb30c81cf271aaeab50d3489e8
+explain.json 59dc5057495a4652d5433f7c23994916321cb08d9feac13bf769317e2a1e62ff
+```
+
+The 25 ms sampled Node RSS maximum was 149.62 MiB, not a guaranteed lifetime peak; isolated Mongo resident memory reported 841 MiB before/after. No load escalation occurred. Fixture explain retained COLLSCAN/blocking SORT and implicit _id indexes only. The first attempted harness run stopped on a command-monitor assertion that excluded admin-database commit commands; the monitor was corrected and the full successful run used a fresh namespace, retaining earlier synthetic evidence. The sandbox initially blocked local TCP before fixture creation; the authorized isolated run then used the verified test deployment. No live/development financial collections were accessed. These functional results do not change the separate production performance blocker.

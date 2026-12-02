@@ -150,7 +150,7 @@ const accountBalanceReport = new AccountBalanceReadRepository({ client: database
 const cashFlow = new CashFlowReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 const cashOutSummary = new CashOutSummaryReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 
-const reportExports = new ReportExportService({cashFlow,accountBalanceReport,accountMovements,allocationReport,allocationMovements});
+const reportExports = new ReportExportService({cashFlow,accountBalanceReport,accountMovements,allocationReport,allocationMovements,cashOutSummary});
 
 const dashboard = new DashboardReadRepository({ client: database.client, databaseName: config.mongodbDatabase });
 

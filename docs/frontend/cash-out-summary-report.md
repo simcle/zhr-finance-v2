@@ -1,6 +1,6 @@
 # Cash Out Summary frontend — Phase 6E.4
 
-Implemented against main baseline `fe78865470cc70abbaaa15cd1f45645caca60543`. This is a read-only frontend for the committed [Summary and drill-down contracts](../api/cash-out-summary-reporting.md). The [approved financial definitions](../design/cash-out-summary-report.md) remain unchanged. CSV is not implemented.
+Implemented against main baseline `fe78865470cc70abbaaa15cd1f45645caca60543`. This is a read-only frontend for the committed [Summary and drill-down contracts](../api/cash-out-summary-reporting.md). The [approved financial definitions](../design/cash-out-summary-report.md) remain unchanged. Phase 6E.5 adds Summary CSV download through the existing Reporting export service, as documented below.
 
 ## Route and permissions
 
@@ -94,3 +94,17 @@ The JavaScript increase is approximately 29.54 kB (6.0%), or 7.86 kB compressed.
 - Labels may be absent or differ between metadata requests; full IDs and authoritative report values remain available. Catalog transport cancellation is cooperative, with late results discarded.
 - Many donut categories can reuse palette colors; the complete labeled legend/table remains authoritative. Very small amounts may not form a visible slice, and rounded percentages need not sum to exactly 100%.
 - Frontend visual acceptance and CSV remain pending. No backend, API, financial posting, hierarchy/policy mutation, dependency or index changes were made.
+
+## Phase 6E.5 — Download CSV
+
+A compact **Download CSV** button sits beside Refresh and uses the existing `report-export.js` workspace. It sends exactly the currently selected Summary month and optional Allocation/payment Account IDs to `/api/v1/reports/cash-out-summary/export.csv`. All choices omit empty IDs. Drill-down scope/cursor/page and tree collapse state are never forwarded; opening/collapsing transaction details does not cancel or alter a Summary export.
+
+Download is available to authenticated ADMIN/FINANCE only after a valid matching Summary response, including a successful zero report. Loading, invalid filters, Summary failure, forbidden state and an already preparing export disable it. Export loading/errors remain independent of displayed financial data; export failure does not clear or replace valid KPIs with zero. The download is a fresh backend snapshot and can differ from the earlier displayed Summary; the button tooltip makes this explicit.
+
+The authenticated same-origin GET retains no-store, redirect rejection, strict filter allowlist and native AbortSignal. Month, Allocation, Account, Refresh, session/user/role change and unmount cancel pending export work and reject late files. A repeated click while preparing is ignored. 401 invalidates the session and redirects to Login with this report's route; 403 disables export. Backend/network errors use the existing sanitized user messages.
+
+CSV bytes are opaque backend data: the browser never aggregates transactions, recalculates policy shares or rebuilds CSV. It validates the CSV response/attachment, sanitizes the filename, creates a temporary hidden download link and Blob URL, then removes the link and revokes the URL, including save failures. Safe integer amounts, zero values, GROUP/LEAF distinctions and text protection remain the backend's responsibility. The three Summary metrics and nine drill-down row fields are unchanged.
+
+Mounted page tests exercise filter forwarding, no pagination/collapse leakage, valid zero export, duplicate protection, all cancellation transitions, independent errors, role/session rejection and the real fetch → Blob → temporary link lifecycle with byte equality. Existing shared export regressions remain required. Visual review of the new control is **PENDING**; mounted DOM/CSS assertions are not a browser screenshot. No new dependency, frontend financial calculation or production-performance acceptance is introduced. See the [CSV backend schema, limits and verification](../api/cash-out-summary-reporting.md#phase-6e5--summary-csv-export).
+
+Fresh Phase 6E.5 verification (2026-12-02): Cash Out frontend 134 PASS / 0 FAIL, including 46 mounted view cases; full frontend 1,696 PASS / 0 FAIL, including the existing mounted DOM helper. Full workspace 4,595 PASS / 0 FAIL; production builds and syntax passed. Web output is 521.74 kB minified JS / 144.46 kB gzip, retaining the pre-existing >500 kB warning. The initial concurrent run's existing timer-sensitive export cleanup assertion passed unchanged in the standalone frontend rerun and sequential workspace regression. No actual rendered browser visual acceptance is claimed.

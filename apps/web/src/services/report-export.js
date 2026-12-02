@@ -1,6 +1,7 @@
 import {ApiError} from './api.js';
 
 const reports = Object.freeze({
+    'cash-out-summary': {keys:['month','rootAllocationId','accountId'], required:['month'], route:'/reports/cash-out-summary'},
     'cash-flow': {keys:['month'], required:['month'], route:'/reports/cash-flow'},
     'account-balances': {keys:['accountId','type','status'], required:[], route:'/reports/account-balances'},
     'account-movements': {keys:['accountId','month'], required:['accountId','month'], route:'/reports/account-movements'},

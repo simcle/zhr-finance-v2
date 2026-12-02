@@ -2,10 +2,15 @@
     <section class="cash-out-summary-page" aria-labelledby="cash-out-summary-title">
         <header class="report-header">
             <div><p class="report-eyebrow">Reporting · POSTED Cash Out</p><h1 id="cash-out-summary-title">Cash Out Summary</h1><p>Rekapitulasi pengeluaran berdasarkan pos Allocation.</p></div>
-            <button v-if="permitted" type="button" :disabled="busy || state.forbidden" @click="workspace.refresh()">Refresh</button>
+            <div v-if="permitted" class="report-toolbar">
+                <button type="button" class="report-export-button" :disabled="!exportReady || exportState.status === 'preparing' || exportState.forbidden" :aria-busy="exportState.status === 'preparing'" title="CSV memakai snapshot baru dengan filter Summary terpilih" @click="exporter.start()"><Download aria-hidden="true" />{{ exportState.status === 'preparing' ? 'Menyiapkan CSV...' : 'Download CSV' }}</button>
+                <button type="button" :disabled="busy || state.forbidden" @click="workspace.refresh()">Refresh</button>
+            </div>
         </header>
         <p v-if="!permitted" role="alert" class="report-notice">Cash Out Summary hanya tersedia untuk ADMIN dan FINANCE.</p>
         <template v-else>
+            <p v-if="exportState.error" role="alert" class="report-notice report-error">{{ exportState.error }}</p>
+            <p v-if="exportState.status === 'complete'" role="status" class="sr-only">Unduhan CSV siap.</p>
             <section class="report-panel report-filters" aria-label="Filter Cash Out Summary">
                 <AppSelect :model-value="state.filters.rootAllocationId" label="Allocation GROUP / LEAF" :options="allocationOptions" :disabled="state.forbidden" @update:model-value="workspace.setFilters({rootAllocationId:$event})" />
                 <AppSelect :model-value="state.filters.accountId" label="Payment Account" :options="accountOptions" :disabled="state.forbidden" @update:model-value="workspace.setFilters({accountId:$event})" />
@@ -83,6 +88,8 @@
 <script setup>
 import { computed, reactive, ref, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter, RouterLink } from 'vue-router';
+import { Download } from 'lucide-vue-next';
+import { initialReportExportState, createReportExportWorkspace, validReportExportFilters } from '../services/report-export.js';
 import { useAuthStore } from '../stores/auth.js';
 import AppSelect from '../components/ui/AppSelect.vue';
 import AppMonthPicker from '../components/ui/AppMonthPicker.vue';
@@ -94,6 +101,14 @@ const auth = useAuthStore(), router = useRouter(), state = reactive(initialCashO
 const workspace = createCashOutSummaryWorkspace({ auth, router, state });
 const permitted = computed(() => canReadCashOutSummary(auth));
 const busy = computed(() => state.loading || state.detailLoading || state.allocationLoading || state.accountLoading);
+const exportState = reactive(initialReportExportState());
+const exportFilters = computed(() => ({ month: state.filters.month, rootAllocationId: state.filters.rootAllocationId, accountId: state.filters.accountId }));
+const exportReady = computed(() => permitted.value && !!state.summary && !state.loading && !state.error && !state.forbidden &&
+    state.summary.month === state.filters.month && state.summary.appliedFilters.rootAllocationId === (state.filters.rootAllocationId || null) &&
+    state.summary.appliedFilters.accountId === (state.filters.accountId || null) && validReportExportFilters('cash-out-summary', exportFilters.value));
+const exporter = createReportExportWorkspace({ auth, router, state: exportState, report: 'cash-out-summary', filters: () => exportFilters.value, available: () => exportReady.value });
+watch(() => [JSON.stringify(exportFilters.value), exportReady.value, auth.sessionEpoch, auth.isAuthenticated, auth.user?.id, auth.user?.role], () => exporter.cancel(), { flush: 'sync' });
+onUnmounted(() => exporter.dispose());
 const allocationMetadata = computed(() => {
     const result = new Map(state.allocations.map(n => [n.id, { ...n, allocationId: n.id }]));
     for (const n of [...(state.summary?.scope.ancestorPath ?? []), ...(state.summary?.nodes ?? [])]) result.set(n.allocationId, n);
@@ -140,6 +155,7 @@ onUnmounted(() => workspace.dispose());
 
 <style scoped>
 .cash-out-summary-page{max-width:1100px;margin-inline:auto;min-width:0;display:grid;gap:16px;color:var(--color-text-primary);--app-select-radius:5px;--app-select-menu-shadow:0 2px 6px #0f172a12;--app-select-option-padding:8px;}
+.report-toolbar{display:flex;gap:8px;align-items:center;}.report-export-button{display:inline-flex;align-items:center;gap:8px;}.report-export-button :deep(svg){width:16px;height:16px;}
 .report-header,.section-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}.report-header{align-items:start;}h1{font-size:24px;font-weight:600;line-height:1.4;}h2{font-size:15px;font-weight:600;}p{font-size:13px;line-height:1.6;color:var(--color-text-secondary);}.report-eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-muted);margin-bottom:4px;}
 button{min-height:40px;padding:0 14px;border:1px solid var(--color-control-border);border-radius:5px;background:white;font-size:13px;cursor:pointer;}button:hover:not(:disabled){background:var(--color-canvas);border-color:#94a3b8;}button:focus-visible{border:2px solid var(--color-primary);padding-inline:13px;outline:none;box-shadow:none;}button:disabled{opacity:.5;cursor:not-allowed;}a{color:var(--color-primary);}a:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;}
 .report-panel{min-width:0;border:1px solid var(--color-border);border-radius:8px;background:white;padding:20px;}.report-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 200px;gap:12px 16px;align-items:start;padding:16px;}.filter-period{width:200px;max-width:100%;justify-self:end;}.filter-label,.report-filters :deep(.app-select-label){font-size:12px;line-height:16px;font-weight:500;color:var(--color-text-secondary);margin:0 0 8px;}.report-filters :deep(.app-select-trigger),.report-filters :deep(.month-trigger){height:40px;border-radius:5px;box-shadow:none;outline:none;}.report-filters :deep(.month-trigger){width:100%;}.report-filters :deep(.app-select-trigger:focus-visible),.report-filters :deep(.month-trigger:focus-visible){border:2px solid var(--color-primary);padding-inline:11px;outline:none;box-shadow:none;}.report-filters :deep(.app-select-menu li>span){white-space:normal;overflow-wrap:anywhere;}.catalog-feedback{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;}.catalog-feedback p{font-size:12px;}.catalog-feedback button{min-height:36px;font-size:12px;}

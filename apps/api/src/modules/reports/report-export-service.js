@@ -7,6 +7,8 @@ import {publicCashFlow} from './cash-flow-read-routes.js';
 import {publicAllocationReport} from './allocation-report-read-routes.js';
 import {createExportContext,ExportCapacity,ReportExportError,EXPORT_MAX_ROWS} from './report-export-budget.js';
 import {encodeReportCsv,CSV_SCHEMA_VERSION} from './report-export-csv.js';
+import {parseCashOutSummaryQuery} from './cash-out-summary-domain.js';
+import {CASH_OUT_SUMMARY_EXPORT_COLUMNS,cashOutSummaryExportRecords} from './cash-out-summary-export.js';
 const column=(key,type='text',nullable=false)=>({key,type,nullable});
 const movementColumns=counterparty=>['postedAt','postedAtWib','transactionId','transactionNo','type','direction',...['amount','sequence','balanceBefore','balanceAfter'].map(key=>column(key,'integer')),counterparty].map(value=>typeof value==='string'?column(value,'text',value===counterparty):value);
 export const EXPORT_SCHEMAS=Object.freeze({
@@ -14,11 +16,13 @@ export const EXPORT_SCHEMAS=Object.freeze({
     'account-balances':['accountId','code','name','type','status',column('balance','integer')].map(value=>typeof value==='string'?column(value):value),
     'account-movements':movementColumns('counterpartyAccountId'),
     allocations:['allocationId',column('parentId','text',true),column('depth','integer'),'nodeKind','name','status',column('leafBalanceRupiah','integer',true),column('groupRollupRupiah','integer',true)].map(value=>typeof value==='string'?column(value):value),
-    'allocation-movements':movementColumns('counterpartyAllocationId')
+    'allocation-movements':movementColumns('counterpartyAllocationId'),
+    'cash-out-summary':CASH_OUT_SUMMARY_EXPORT_COLUMNS
 });
 const filters={
     'cash-flow':['month'],'account-balances':['accountId','type','status'],
-    'account-movements':['accountId','month'],allocations:['rootAllocationId'],'allocation-movements':['allocationId','month']
+    'account-movements':['accountId','month'],allocations:['rootAllocationId'],'allocation-movements':['allocationId','month'],
+    'cash-out-summary':['month','rootAllocationId','accountId']
 };
 export function parseExportQuery(report,query={}) {
     if(!Object.hasOwn(filters,report)||!query||Object.keys(query).some(key=>!filters[report].includes(key)))throw new ReportExportError('VALIDATION_ERROR',400);
@@ -28,6 +32,7 @@ export function parseExportQuery(report,query={}) {
         case 'account-movements':return parseAccountMovementQuery(query);
         case 'allocations':return parseAllocationReportQuery(query);
         case 'allocation-movements':return parseAllocationMovementQuery(query);
+        case 'cash-out-summary':return parseCashOutSummaryQuery(query);
     }
 }
 const text=(key,value)=>({key,value,type:'text',nullable:value===null}),integer=(key,value)=>({key,value,type:'integer'});
@@ -36,7 +41,8 @@ function wib(value) {
     if(typeof value!=='string'||!Number.isFinite(Date.parse(value))||new Date(value).toISOString()!==value)throw new ReportExportError('EXPORT_DATA_INVALID',500);
     return new Date(Date.parse(value)+7*3600000).toISOString().replace('T',' ').replace('Z',' +07:00');
 }
-export function exportRecords(report,data,generatedAt,context) {
+export function exportRecords(report,data,generatedAt,context,query) {
+    if(report==='cash-out-summary')return cashOutSummaryExportRecords(data,generatedAt,context,query);
     if(report==='cash-flow')data=publicCashFlow(data);
     if(report==='allocations')data=publicAllocationReport(data);
     const metadata=[text('schemaVersion',CSV_SCHEMA_VERSION),text('reportName',report),text('exportGeneratedAt',generatedAt),text('timezone','Asia/Jakarta'),text('currency','IDR')];
@@ -72,19 +78,22 @@ export function exportRecords(report,data,generatedAt,context) {
     return{columns:EXPORT_SCHEMAS[report],metadata,summary,details};
 }
 export class ReportExportService {
-    constructor({cashFlow,accountBalanceReport,accountMovements,allocationReport,allocationMovements,now=()=>new Date(),timeoutMS}) {
+    constructor({cashFlow,accountBalanceReport,accountMovements,allocationReport,allocationMovements,cashOutSummary,now=()=>new Date(),timeoutMS}) {
         this.repositories={'cash-flow':cashFlow,'account-balances':accountBalanceReport,'account-movements':accountMovements,allocations:allocationReport,'allocation-movements':allocationMovements};
         if(Object.values(this.repositories).some(repo=>typeof repo?.readForExport!=='function'))throw new TypeError('Five bounded export readers required.');
+        if(cashOutSummary!==undefined){if(typeof cashOutSummary?.readForExport!=='function')throw new TypeError('Bounded Cash Out Summary export reader required.');this.repositories['cash-out-summary']=cashOutSummary;}
         this.now=now;this.timeoutMS=timeoutMS;this.capacity=new ExportCapacity();
     }
     async prepare(report,query,{signal}={}) {
         const parsed=parseExportQuery(report,query),context=createExportContext({signal,timeoutMS:this.timeoutMS});
         try{
+            if(typeof this.repositories[report]?.readForExport!=='function')throw new ReportExportError('VALIDATION_ERROR',400);
             const data=await this.repositories[report].readForExport(query,context);context.check();
             const generatedAt=this.now().toISOString();
-            const records=exportRecords(report,data,generatedAt,context);
+            const records=exportRecords(report,data,generatedAt,context,query);
             const body=encodeReportCsv(records,context);context.check();
             const scope=report==='account-balances'?[parsed.filters.accountId??'all',parsed.filters.type??'all-types',parsed.filters.status??'all-statuses'].join('_'):
+                report==='cash-out-summary'?[parsed.rootAllocationId??'all',parsed.accountId??'all-accounts'].join('_'):
                 report==='allocations'?parsed.rootAllocationId??'all':report==='account-movements'?parsed.accountId:report==='allocation-movements'?parsed.allocationId:'';
             const filename=`zhr-finance-${report}${scope?'_'+scope:''}_${parsed.month??'current'}_${generatedAt.replace(/[-:.]/g,'')}.csv`;
             if(!/^[a-zA-Z0-9_.-]+$/.test(filename))throw new ReportExportError('EXPORT_DATA_INVALID',500);

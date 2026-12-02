@@ -1,3 +1,4 @@
+import * as reportExport from '../src/services/report-export.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,9 +23,14 @@ const template = compileTemplate({ source: descriptor.template.content, filename
 assert.deepEqual(template.errors, []);
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await Vue.nextTick(); };
 async function view(options, run) {
-    const calls = { summary: [], detail: [], accounts: [], hierarchy: 0, routes: [] }, signals = [];
+    const calls = { summary: [], detail: [], accounts: [], hierarchy: 0, routes: [], exports: [], downloads: [] }, signals = [];
     const auth = Vue.reactive({ isAuthenticated: options.role !== 'anonymous', sessionEpoch: 1, user: { id: 'fixture-user', role: options.role ?? 'ADMIN' }, invalidateSession() { this.isAuthenticated = false; this.sessionEpoch++; } });
     const component = new Function('imports', code)({
+        'lucide-vue-next': { Download: { render: () => Vue.h('svg') } },
+        '../services/report-export.js': { ...reportExport, createReportExportWorkspace: args => reportExport.createReportExportWorkspace({ ...args,
+            request: async (name, filters, transfer) => { calls.exports.push({ name, filters, signal: transfer.signal }); return options.exportRequest ? options.exportRequest(name, filters, transfer) : { blob: new Blob(['fixture']), filename: 'cash-out.csv' }; },
+            save: async file => { calls.downloads.push(file); if (options.exportSave) await options.exportSave(file); }
+        }) },
         vue: Vue, 'vue-router': { useRouter: () => ({ replace: async r => calls.routes.push(r) }), RouterLink: { props: ['to'], setup: (p, { attrs, slots }) => () => Vue.h('a', { ...attrs, href: '/transactions/' + p.to.params.id }, slots.default()) } },
         '../stores/auth.js': { useAuthStore: () => auth },
         '../components/ui/AppSelect.vue': { default: { props: ['modelValue', 'label', 'options', 'disabled'], emits: ['update:modelValue'], setup: (p, { emit }) => () => Vue.h('label', { class: 'select-stub' }, [p.label, Vue.h('select', { 'aria-label': p.label, value: p.modelValue, disabled: p.disabled, onChange: e => emit('update:modelValue', e.target.value) }, p.options.map(o => Vue.h('option', { value: o.value }, o.label)))]) } },
@@ -115,7 +121,7 @@ test('Summary/detail snapshot changes retain both authoritative values and show 
 }));
 test('Zero report has real Rp0, empty donut state and a valid empty transaction page', () => view({ empty: true }, async v => {
     assert.deepEqual([...v.root.querySelectorAll('.report-kpis strong')].map(n => n.textContent), ['Rp0', '0', '0']);
-    assert.equal(v.root.querySelector('svg'), null); assert.match(v.root.textContent, /Tidak ada Cash Out/);
+    assert.equal(v.root.querySelector('svg[role="img"]'), null); assert.match(v.root.textContent, /Tidak ada Cash Out/);
     await click(v, 'Lihat transaksi scope ini'); assert.match(v.root.textContent, /Tidak ada transaksi Cash Out/); assert.equal(v.root.querySelector('.transaction-table'), null);
     assert.equal(button(v, 'Next').disabled, true);
 }));
@@ -174,5 +180,56 @@ test('Responsive enterprise CSS compiles, scopes focus styling and keeps only ne
     for (const style of descriptor.styles) { assert.equal(style.scoped, true); assert.deepEqual(compileStyle({ source: style.content, filename: file.pathname, id: 'data-v-cash-out-summary-view', scoped: true }).errors, []); }
     const css = descriptor.styles[0].content;
     for (const rule of [/max-width:1100px/, /border-radius:8px/, /min-height:40px/, /border-radius:5px/, /@media\(max-width:767px\)/, /grid-template-columns:1fr/, /overflow-x:auto/, /:focus-visible/, /box-shadow:none/]) assert.match(css, rule);
-    assert.doesNotMatch(descriptor.template.content, /Export CSV|v-html/);
+    assert.doesNotMatch(descriptor.template.content, /v-html/); assert.match(descriptor.template.content, /Download CSV/);
+});
+
+for (const role of ['ADMIN','FINANCE']) test('Download CSV '+role+' forwards Summary filters only, not drill-down/collapse/page',()=>view({role},async v=>{
+    await choose(v,'Allocation GROUP / LEAF',id(2));await choose(v,'Payment Account',id(21));
+    await click(v,'Lihat transaksi scope ini');v.root.querySelector('button[aria-label="Collapse Material"]').click();await v.flush();
+    await click(v,'Download CSV');assert.equal(v.calls.exports.length,1);assert.deepEqual(v.calls.exports[0].filters,{month:'2026-11',rootAllocationId:id(2),accountId:id(21)});
+    assert.equal(v.calls.exports[0].name,'cash-out-summary');assert.equal(v.calls.downloads.length,1);assert.ok(!button(v,'Download CSV').disabled);
+}));
+test('Valid zero report stays exportable',()=>view({empty:true},async v=>{await click(v,'Download CSV');assert.equal(v.calls.exports.length,1);assert.equal(v.calls.downloads.length,1);}));
+test('Preparing export prevents duplicate click independently of report data',async()=>{
+    let finish;await view({exportRequest:()=>new Promise(r=>finish=r)},async v=>{
+        await click(v,'Download CSV');const b=button(v,'Menyiapkan CSV...');assert.equal(b.disabled,true);assert.equal(b.getAttribute('aria-busy'),'true');b.click();await v.flush();assert.equal(v.calls.exports.length,1);assert.equal(v.root.querySelector('.report-kpis strong').textContent,'Rp1.000');
+        finish({blob:new Blob(['bytes']),filename:'cash-out.csv'});await v.flush();assert.equal(v.calls.downloads.length,1);
+    });
+});
+for(const reason of ['month','allocation','account','refresh','session','role','unmount'])test('Pending export cancelled on '+reason+'; stale file never downloaded',async()=>{
+    let finish;await view({exportRequest:()=>new Promise(r=>finish=r)},async v=>{
+        await click(v,'Download CSV');const signal=v.calls.exports[0].signal;
+        if(reason==='month'){v.root.querySelector('[data-month]').click();await v.flush();}
+        if(reason==='allocation')await choose(v,'Allocation GROUP / LEAF',id(2));
+        if(reason==='account')await choose(v,'Payment Account',id(21));
+        if(reason==='refresh')await click(v,'Refresh');
+        if(reason==='session')v.auth.sessionEpoch++;
+        if(reason==='role')v.auth.user.role='VIEWER';
+        if(reason==='unmount')v.unmount();
+        await v.flush();assert.equal(signal.aborted,true);finish({blob:new Blob(['stale']),filename:'stale.csv'});await v.flush();assert.equal(v.calls.downloads.length,0);
+    });
+});
+test('Collapse and drill-down selection do not cancel Summary export or send new filters',async()=>{
+    let finish;await view({exportRequest:()=>new Promise(r=>finish=r)},async v=>{
+        await click(v,'Download CSV');v.root.querySelector('button[aria-label="Collapse Belanja"]').click();await v.flush();
+        await click(v,'Lihat transaksi scope ini');assert.equal(v.calls.exports[0].signal.aborted,false);assert.deepEqual(v.calls.exports[0].filters,{month:'2026-11'});
+        finish({blob:new Blob(['bytes']),filename:'cash-out.csv'});await v.flush();assert.equal(v.calls.downloads.length,1);
+    });
+});
+for(const status of [400,401,403,404,429,500,503])test('CSV error '+status+' keeps financial data and sanitizes feedback',()=>view({exportRequest:async()=>{throw new ApiError(status,status===500?'EXPORT_DATA_INVALID':'UNKNOWN','PRIVATE database message');}},async v=>{
+    await click(v,'Download CSV');assert.doesNotMatch(v.root.textContent,/PRIVATE/);assert.equal(v.calls.downloads.length,0);
+    if(status===401){assert.equal(v.auth.isAuthenticated,false);assert.deepEqual(v.calls.routes.at(-1),{name:'login',query:{redirect:'/reports/cash-out-summary'}});}
+    else{assert.equal(v.root.querySelector('.report-kpis strong').textContent,'Rp1.000');assert.ok(v.root.querySelector('[role="alert"]'));if(status===403)assert.equal(button(v,'Download CSV').disabled,true);}
+}));
+test('Cash Out download uses authenticated same-origin GET and preserves opaque CSV bytes; link/URL cleaned',async()=>{
+    const saved={fetch:globalThis.fetch,create:URL.createObjectURL,revoke:URL.revokeObjectURL,click:dom.window.HTMLAnchorElement.prototype.click},events=[],bytes=Buffer.from('\uFEFF"record_type","key","value"\r\n"SUMMARY","totals.totalCashOut","9007199254740991"\r\n');let received;
+    try{
+        globalThis.fetch=async(url,options)=>{assert.equal(url,'/api/v1/reports/cash-out-summary/export.csv?month=2026-11&rootAllocationId='+id(2)+'&accountId='+id(21));assert.equal(options.credentials,'same-origin');assert.equal(options.method,'GET');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');assert.equal(options.headers.Accept,'text/csv');assert.ok(options.signal instanceof AbortSignal);assert.equal(options.body,undefined);return new Response(bytes,{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="zhr-finance-cash-out-summary.csv"'}});};
+        URL.createObjectURL=blob=>{received=blob;events.push('create');return 'blob:synthetic-cash-out';};URL.revokeObjectURL=url=>{assert.equal(url,'blob:synthetic-cash-out');events.push('revoke');};
+        dom.window.HTMLAnchorElement.prototype.click=function(){assert.equal(this.download,'zhr-finance-cash-out-summary.csv');assert.equal(this.href,'blob:synthetic-cash-out');assert.equal(this.hidden,true);assert.ok(this.isConnected);events.push('click');};
+        await view({exportRequest:reportExport.requestReportCsv,exportSave:reportExport.saveReportCsv},async v=>{
+            await choose(v,'Allocation GROUP / LEAF',id(2));await choose(v,'Payment Account',id(21));await click(v,'Download CSV');await new Promise(r=>setTimeout(r,10));await v.flush();
+            assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);assert.deepEqual(events,['create','click','revoke']);assert.equal(document.querySelector('a[download]'),null);assert.equal(v.calls.downloads.length,1);
+        });
+    }finally{globalThis.fetch=saved.fetch;URL.createObjectURL=saved.create;URL.revokeObjectURL=saved.revoke;dom.window.HTMLAnchorElement.prototype.click=saved.click;}
 });
