@@ -13,12 +13,12 @@ import {
 const config = loadConfig();
 
 if (
-    config.nodeEnv !== 'development' ||
+    !['development', 'production'].includes(config.nodeEnv) ||
     config.mongodbDatabase !== 'zhr_finance_v2' ||
     !process.env.MONGODB_URI
 ) {
     console.error(
-        'Bootstrap is restricted to the configured ZHR Finance V2 development database.'
+        'Bootstrap is restricted to the configured ZHR Finance V2 database.'
     );
 
     process.exitCode = 1;
