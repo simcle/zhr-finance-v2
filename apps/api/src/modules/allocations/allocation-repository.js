@@ -368,18 +368,12 @@ export class AllocationRepository {
             normalizeUpdateAllocationNode(changes);
 
         return runAllocationTransaction(this.client, session, async session => {
-            // Name affects policy snapshots.
-            // Description does not affect policy revision.
-            await this.acquireHierarchyFence(
-                session,
-                {
-                    expectedHierarchyRevision,
-                    mutation: Object.hasOwn(
-                        normalized,
-                        'name'
-                    )
-                }
-            );
+            // Metadata is serialized with structural/financial operations, but
+            // does not change the policy's structural compatibility revision.
+            await this.acquireHierarchyFence(session, {
+                expectedHierarchyRevision,
+                mutation: false
+            });
 
             const before =
                 await this.allocations.findOne(
@@ -395,6 +389,11 @@ export class AllocationRepository {
                 expectedCounter(expectedNodeVersion, 1);
                 if (!Number.isSafeInteger(before.version) || before.version < 1 || before.version >= Number.MAX_SAFE_INTEGER) throw adminError('ADMIN_DATA_INVALID');
                 if (before.version !== expectedNodeVersion) throw adminError('NODE_VERSION_CONFLICT');
+            }
+            // Check CAS before no-op detection so stale intents still conflict.
+            // Throwing aborts the caller transaction, including fence/request claims.
+            if (Object.entries(normalized).every(([key, value]) => before[key] === value)) {
+                throw new AllocationValidationError('Allocation metadata is unchanged');
             }
             const now = new Date();
 

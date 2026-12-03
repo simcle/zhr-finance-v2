@@ -43,9 +43,18 @@ Returns 200, including idempotent replay. Identity comes exclusively from the UR
 
 Only name and description are editable; at least one is required. The server
 constructs UPDATE_NODE_METADATA. All expected counters are safe integers below
-MAX_SAFE_INTEGER; node version is positive. Description edits preserve hierarchy
-revision, while supplying name retains the existing hierarchy-revision semantics.
-Move, status changes and deletion are unavailable.
+MAX_SAFE_INTEGER; node version is positive. Name, description and combined metadata
+edits preserve hierarchy revision and active-policy compatibility. Actual normalized
+changes increment node version and write one metadata audit, within the existing
+shared transactional fence. Hierarchy revision tracks structural changes relevant
+to policy compatibility; creation still increments it. Move, status changes and
+deletion are unavailable.
+
+A new request with no actual normalized changes returns 400 VALIDATION_ERROR after
+checking hierarchy/node CAS. The transaction rolls back its fence increment and
+request claim: no node/version/timestamp/audit changes are committed. A committed
+historical request still replays its original receipt before new preconditions are
+evaluated; canonical hashing and unknown-outcome recovery are unchanged.
 
 ## Receipt, errors and deployment
 

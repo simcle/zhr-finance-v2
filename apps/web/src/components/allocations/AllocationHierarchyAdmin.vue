@@ -15,7 +15,7 @@
             <div class="hierarchy-dialog-positioner fixed inset-0 flex items-center justify-center p-4">
                 <DialogPanel class="hierarchy-drawer flex w-full max-w-[600px] flex-col border border-slate-200 bg-white shadow-xl">
                     <header class="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
-                        <div><DialogTitle class="text-lg font-semibold text-slate-900">{{ drawerTitle }}</DialogTitle><DialogDescription class="mt-1 text-sm text-slate-500">{{ state.mode === 'create' ? 'Tambahkan node. Policy aktif mungkin menjadi STALE.' : 'Edit metadata. Perubahan nama dapat membuat policy STALE.' }}</DialogDescription></div>
+                        <div><DialogTitle class="text-lg font-semibold text-slate-900">{{ drawerTitle }}</DialogTitle><DialogDescription class="mt-1 text-sm text-slate-500">{{ state.mode === 'create' ? 'Tambahkan node. Policy aktif mungkin menjadi STALE.' : 'Edit nama atau deskripsi tanpa mengubah struktur maupun kompatibilitas policy.' }}</DialogDescription></div>
                         <button type="button" aria-label="Tutup drawer" :disabled="locked" class="rounded-sm px-2 py-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50" @click="editor.cancel">✕</button>
                     </header>
                     <div class="hierarchy-drawer-body min-h-0 flex-1 overflow-y-auto px-4 py-3">

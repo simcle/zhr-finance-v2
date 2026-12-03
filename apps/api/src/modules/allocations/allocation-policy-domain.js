@@ -443,6 +443,23 @@ export function normalizeAllocationPolicyDraft(
     return normalized;
 }
 
+// Both snapshots retain their historical labels. Validate those labels and all
+// financial structure; only label equality is irrelevant to compatibility.
+export function samePolicyStructure(stored, current) {
+    buildPolicyIndex(stored);
+    buildPolicyIndex(current);
+    return stored.name === current.name &&
+        stored.entries.length === current.entries.length &&
+        stored.entries.every((entry, index) => {
+            const expected = current.entries[index];
+            return entry.allocationId.equals(expected.allocationId) &&
+                entry.nodeKind === expected.nodeKind &&
+                entry.basisPoints === expected.basisPoints &&
+                (expected.parentId === null ? entry.parentId === null :
+                    entry.parentId instanceof ObjectId && entry.parentId.equals(expected.parentId));
+        });
+}
+
 function apportion(amount, siblings) {
     let assigned = 0;
 

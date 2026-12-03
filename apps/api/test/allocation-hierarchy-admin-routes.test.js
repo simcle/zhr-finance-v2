@@ -59,9 +59,9 @@ for(const parent of ['missing','leaf','inactive'])test(`Invalid ${parent} parent
  const b=create();b.input={name:'New',nodeKind:'LEAF',parentId:parent==='missing'?'507f1f77bcf86cd799439099':parent==='leaf'?LEAF.toHexString():ROOT.toHexString()};if(parent==='inactive')f.state.allocations[0].status='INACTIVE';const before=JSON.stringify(f.state);
  const r=await f.send('POST','/nodes',b);assert.equal(r.statusCode,400);assert.equal(r.json().error.code,'VALIDATION_ERROR');assert.equal(JSON.stringify(f.state),before);
 }));
-test('Metadata description preserves hierarchy revision; rename increments it',()=>withApp(async f=>{
+test('Metadata description and rename preserve hierarchy revision',()=>withApp(async f=>{
  let r=await f.send('PATCH',`/nodes/${LEAF}/metadata`,update());assert.equal(r.statusCode,200);assert.equal(r.json().data.result.hierarchyRevision,2);assert.equal(r.json().data.result.version,2);assert.equal(f.state.allocations[1].description,'Updated');
- const b=update();b.expectedNodeVersion=2;b.changes={name:'Renamed'};r=await f.send('PATCH',`/nodes/${LEAF}/metadata`,b);assert.equal(r.statusCode,200);assert.equal(r.json().data.result.hierarchyRevision,3);assert.equal(r.json().data.result.version,3);
+ const b=update();b.expectedNodeVersion=2;b.changes={name:'Renamed'};r=await f.send('PATCH',`/nodes/${LEAF}/metadata`,b);assert.equal(r.statusCode,200);assert.equal(r.json().data.result.hierarchyRevision,2);assert.equal(r.json().data.result.version,3);
 }));
 test('Node CAS conflict preserves state',()=>withApp(async f=>{const b=update();b.expectedNodeVersion=2;const before=JSON.stringify(f.state);const r=await f.send('PATCH',`/nodes/${LEAF}/metadata`,b);assert.equal(r.statusCode,409);assert.equal(r.json().error.code,'NODE_VERSION_CONFLICT');assert.equal(JSON.stringify(f.state),before);}));
 test('Unknown target returns sanitized 404',()=>withApp(async f=>{const r=await f.send('PATCH','/nodes/507f1f77bcf86cd799439099/metadata',update());assert.equal(r.statusCode,404);assert.equal(r.json().error.code,'NOT_FOUND');}));
@@ -82,4 +82,8 @@ test('Historical update replay does not report a newer node version as its resul
  const b=update(),path=`/nodes/${LEAF}/metadata`;const first=await f.send('PATCH',path,b);assert.equal(first.statusCode,200);
  const next=update();next.expectedNodeVersion=2;next.changes={description:'Newer'};assert.equal((await f.send('PATCH',path,next)).statusCode,200);
  const r=await f.send('PATCH',path,b);assert.equal(r.statusCode,200);assert.deepEqual(r.json(),{data:{...first.json().data,replayed:true}});assert.equal(r.json().data.result.version,2);assert.equal(f.state.allocations[1].version,3);
+}));
+
+for(const changes of [{name:' Leaf '},{description:' '},{name:'Leaf',description:''}])test(`HTTP metadata no-op rejects without persisted effects ${JSON.stringify(changes)}`,()=>withApp(async f=>{
+ const before=JSON.stringify(f.state),b={...update(),changes},r=await f.send('PATCH',`/nodes/${LEAF}/metadata`,b);assert.equal(r.statusCode,400);assert.equal(r.json().error.code,'VALIDATION_ERROR');assert.equal(r.headers['cache-control'],'no-store');assert.equal(JSON.stringify(f.state),before);
 }));

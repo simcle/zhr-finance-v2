@@ -180,7 +180,10 @@ test('Immutable snapshots, Cash In stale guard and Cash Out eligibility stay com
     const session=client.startSession();session.startTransaction();
     try{assert.equal((await CashInPostingService.prototype.readLockedActivePolicy.call({policies:f.policies},session)).version,1);await session.abortTransaction();}finally{await session.endSession();}
     await f.execute(command('UPDATE_NODE_METADATA',{allocationId:f.leaf,expectedNodeVersion:1,changes:{name:'Renamed leaf'}}));
-    assert.deepEqual(await f.policies.findByVersion(1),snapshot);await assert.rejects(f.policies.getActiveVersion(),/stale/);
+    assert.deepEqual(await f.policies.findByVersion(1),snapshot);assert.equal((await f.policies.getActiveVersion()).version,1);
+    // Keep the stale-policy safety assertion on a real structural mutation.
+    await f.execute(command('CREATE_NODE',{input:{name:'Structural child',nodeKind:'LEAF',parentId:f.root}}));
+    await assert.rejects(f.policies.getActiveVersion(),/stale/);
     const node=await f.allocations.findById(f.leaf),movement={allocationId:f.leaf,transactionId:new ObjectId(),transactionType:'CASH_OUT',entryNo:1,direction:'OUT',amount:1};
     assert.equal(applyAllocationBalanceMovement({node,movement,currentBalance:{allocationId:f.leaf,balance:10,sequence:1}}).balanceAfter,9);
     const names=(await f.db.listCollections({}, {nameOnly:true}).toArray()).map(row=>row.name);assert.ok(!names.some(name=>/balance|ledger|financial_transaction/.test(name)));

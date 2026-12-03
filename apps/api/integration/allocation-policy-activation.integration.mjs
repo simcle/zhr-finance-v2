@@ -365,7 +365,7 @@ test('Rejects activation after hierarchy structure changes', async () => {
     });
 });
 
-test('Name changes invalidate policy but description changes do not', async () => {
+test('Name and description changes preserve policy compatibility', async () => {
     await withFixture(async (f) => {
         const policy = await f.createVersion();
 
@@ -391,15 +391,9 @@ test('Name changes invalidate policy but description changes do not', async () =
             actorId
         });
 
-        await assert.rejects(
-            () => f.policies.getActiveVersion(),
-            AllocationPolicyConflictError
-        );
-
-        await assert.rejects(
-            () => f.activate(policy.version),
-            AllocationPolicyConflictError
-        );
+        assert.equal((await f.policies.getActiveVersion()).version, policy.version);
+        assert.equal((await f.activate(policy.version)).changed, false);
+        assert.deepEqual((await f.policies.findByVersion(policy.version)).entries, policy.entries);
     });
 });
 

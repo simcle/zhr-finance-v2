@@ -4,7 +4,7 @@ import { AllocationRepository, AllocationConflictError } from './allocation-repo
 import { AllocationPolicyRepository } from './allocation-policy-repository.js';
 import { normalizeCreateAllocationNode } from './allocation-domain.js';
 import { deriveAllocationBalanceHierarchy } from './allocation-balance-domain.js';
-import { distributeAllocationAmount, normalizeAllocationPolicyDraft, AllocationPolicyValidationError } from './allocation-policy-domain.js';
+import { distributeAllocationAmount, normalizeAllocationPolicyDraft, samePolicyStructure, AllocationPolicyValidationError } from './allocation-policy-domain.js';
 import { activationRevision, expectedCounter } from './allocation-admin-domain.js';
 
 export class AllocationSettingsQueryError extends Error {}
@@ -245,7 +245,7 @@ export class AllocationSettingsReadRepository {
                 try {
                     const regenerated = normalizeAllocationPolicyDraft({ name: record.name,
                         shares: record.entries.map(entry => ({ allocationId: entry.allocationId, basisPoints: entry.basisPoints })) }, hierarchy);
-                    if (regenerated.name !== record.name || JSON.stringify(regenerated.entries.map(entryDto)) !== JSON.stringify(policy.entries)) throw inconsistent();
+                    if (!samePolicyStructure(record, regenerated)) throw inconsistent();
                 } catch { throw inconsistent(); }
             }
             return { policyState: { state: current ? 'CURRENT' : 'STALE', activePolicyId: policy.id,

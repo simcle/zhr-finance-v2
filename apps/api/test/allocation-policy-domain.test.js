@@ -10,7 +10,8 @@ import {
 import {
     AllocationPolicyValidationError,
     normalizeAllocationPolicyDraft,
-    distributeAllocationAmount
+    distributeAllocationAmount,
+    samePolicyStructure
 } from '../src/modules/allocations/allocation-policy-domain.js';
 
 function fixture() {
@@ -645,4 +646,24 @@ test('Rejects tampered policy snapshots during distribution', () => {
         }),
         AllocationPolicyValidationError
     );
+});
+
+test('Structural compatibility ignores labels only, preserves metadata and exact rounding',()=>{
+ const f=fixture(),stored=draft(f),before=JSON.stringify(stored);f.root.name='New root';f.rent.name='New leaf';const current=draft(f);
+ assert.equal(samePolicyStructure(stored,current),true);for(const amount of [0,1,101,100001,Number.MAX_SAFE_INTEGER])assert.deepEqual(distributeAllocationAmount({policy:stored,amount}),distributeAllocationAmount({policy:current,amount}));assert.equal(JSON.stringify(stored),before);
+});
+for(const defect of ['id','parent','kind','coverage','shares','duplicate','cycle','name','policy name','extra field'])test(`Compatibility rejects invalid snapshot ${defect}`,()=>{
+ const f=fixture(),stored=draft(f),current=draft(f),entry=stored.entries.find(e=>e.allocationId.equals(f.ids.rent));
+ if(defect==='id')entry.allocationId='bad';if(defect==='parent')entry.parentId=new ObjectId();if(defect==='kind')entry.nodeKind='OTHER';if(defect==='coverage')stored.entries.pop();if(defect==='shares')entry.basisPoints=1;if(defect==='duplicate')stored.entries.push({...entry});if(defect==='cycle')stored.entries.find(e=>e.allocationId.equals(f.ids.root)).parentId=f.ids.operational;if(defect==='name')entry.name=' ';if(defect==='policy name')stored.name='';if(defect==='extra field')entry.privateField=true;
+ assert.throws(()=>samePolicyStructure(stored,current),AllocationPolicyValidationError);
+});
+for(const change of ['new identity','new parent','new kind','new coverage','ineligible','changed shares'])test(`Current hierarchy incompatibility fails closed: ${change}`,()=>{
+ const f=fixture(),stored=draft(f);
+ if(change==='new identity'){f.rent._id=new ObjectId();f.shares[3].allocationId=f.rent._id;}
+ if(change==='new parent'){f.operational.children=[f.internet];f.root.children.push(f.rent);f.rent.parentId=f.ids.root;f.shares[1].basisPoints=4000;f.shares[3].basisPoints=2000;f.shares[4].basisPoints=10000;}
+ if(change==='new kind'){f.rent.nodeKind='GROUP';f.rent.children=[{_id:new ObjectId(),name:'Child',nodeKind:'LEAF',parentId:f.rent._id,status:'ACTIVE',children:[]}];f.shares.push({allocationId:f.rent.children[0]._id,basisPoints:10000});}
+ if(change==='new coverage'){f.reserve._id=new ObjectId();}
+ if(change==='ineligible')f.rent.status='INACTIVE';
+ if(change==='changed shares'){f.shares[3].basisPoints=6000;f.shares[4].basisPoints=4000;}
+ try{const current=draft(f);assert.equal(samePolicyStructure(stored,current),false);}catch(e){assert.ok(e instanceof AllocationPolicyValidationError);}
 });

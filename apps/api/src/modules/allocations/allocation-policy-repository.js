@@ -9,6 +9,7 @@ import {
 
 import {
     normalizeAllocationPolicyDraft,
+    samePolicyStructure,
     AllocationPolicyValidationError
 } from './allocation-policy-domain.js';
 
@@ -67,41 +68,6 @@ function requirePagination(limit, skip) {
             'Invalid policy pagination'
         );
     }
-}
-
-function samePolicySnapshot(stored, current) {
-    if (
-        !Array.isArray(stored?.entries) ||
-        stored.name !== current.name ||
-        stored.entries.length !== current.entries.length
-    ) {
-        return false;
-    }
-
-    return stored.entries.every((entry, index) => {
-        const expected = current.entries[index];
-
-        if (
-            !(entry.allocationId instanceof ObjectId) ||
-            entry.nodeKind !== expected.nodeKind ||
-            entry.name !== expected.name ||
-            entry.basisPoints !== expected.basisPoints ||
-            !entry.allocationId.equals(
-                expected.allocationId
-            )
-        ) {
-            return false;
-        }
-
-        if (expected.parentId === null) {
-            return entry.parentId === null;
-        }
-
-        return (
-            entry.parentId instanceof ObjectId &&
-            entry.parentId.equals(expected.parentId)
-        );
-    });
 }
 
 export class AllocationPolicyRepository {
@@ -392,10 +358,10 @@ export class AllocationPolicyRepository {
                     session
                 });
 
-            let regenerated;
+            let compatible;
 
             try {
-                regenerated =
+                const regenerated =
                     normalizeAllocationPolicyDraft(
                         {
                             name: policy.name,
@@ -410,6 +376,7 @@ export class AllocationPolicyRepository {
                         },
                         hierarchy
                     );
+                compatible = samePolicyStructure(policy, regenerated);
             } catch (error) {
                 if (
                     error instanceof
@@ -424,12 +391,7 @@ export class AllocationPolicyRepository {
                 throw error;
             }
 
-            if (
-                !samePolicySnapshot(
-                    policy,
-                    regenerated
-                )
-            ) {
+            if (!compatible) {
                 if (expectedHierarchyRevision !== undefined) throw adminError('POLICY_HIERARCHY_CONFLICT');
                 throw new AllocationPolicyConflictError(
                     'Policy snapshot is outdated'

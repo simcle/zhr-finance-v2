@@ -110,7 +110,7 @@ test('STALE remains HTTP-success data with historical snapshot after valid hiera
     assert.equal(result.policy.entries[1].name, 'Leaf'); assert.equal(result.policyState.activeHierarchyRevision, 2);
 });
 for (const corrupt of ['missing state','missing control','partial pointer','invalid id','invalid version','bad counter','future revision',
-    'missing active revision','missing snapshot','bad shares','missing allocation reference','untracked rename','bad timestamp','bad activation actor']) test(`Corruption is not STALE or NONE: ${corrupt}`, async () => {
+    'missing active revision','missing snapshot','bad shares','missing allocation reference','invalid snapshot name','bad timestamp','bad activation actor']) test(`Corruption is not STALE or NONE: ${corrupt}`, async () => {
     const f = fixture(), state = f.state.allocation_policy_state[0];
     if (corrupt === 'missing state') f.state.allocation_policy_state = [];
     if (corrupt === 'missing control') f.state.allocation_hierarchy_control = [];
@@ -123,7 +123,7 @@ for (const corrupt of ['missing state','missing control','partial pointer','inva
     if (corrupt === 'missing snapshot') { state.activePolicyId = new ObjectId(); f.state.allocation_hierarchy_control[0].revision = 3; }
     if (corrupt === 'bad shares') { f.state.allocation_policy_versions[0].entries[1].basisPoints = 1; f.state.allocation_hierarchy_control[0].revision = 3; }
     if (corrupt === 'missing allocation reference') { f.state.allocations.pop(); f.state.allocation_hierarchy_control[0].revision = 3; }
-    if (corrupt === 'untracked rename') f.state.allocations[1].name = 'Changed without revision';
+    if (corrupt === 'invalid snapshot name') f.state.allocation_policy_versions[0].entries[1].name = '';
     if (corrupt === 'bad timestamp') state.activatedAt = new Date(NaN);
     if (corrupt === 'bad activation actor') state.activatedBy = 'bad';
     await assert.rejects(f.repo.active(), AllocationSettingsDataError); assert.equal(f.calls.at(-1).method, 'endSession');
@@ -193,4 +193,9 @@ test('Existing domain validator rejects duplicated tree nodes from injected hier
         { ...clone(f.state.allocations[1]), children: [] }, { ...clone(f.state.allocations[1]), children: [] }
     ] }];
     await assert.rejects(f.repo.hierarchy(), AllocationSettingsDataError);
+});
+
+for(const index of [0,1])test(`CURRENT policy retains historical name after node ${index} rename`,async()=>{
+ const f=fixture(),snapshot=stringify(f.state.allocation_policy_versions);f.state.allocations[index].name='Current renamed label';f.state.allocations[index].version++;
+ const before=stringify(f.state),r=await f.repo.active();assert.equal(r.policyState.state,'CURRENT');assert.equal(r.policyState.hierarchyRevision,2);assert.equal(r.policy.entries[index].name,index===0?'Root':'Leaf');assert.equal(stringify(f.state.allocation_policy_versions),snapshot);assert.equal(stringify(f.state),before);assert.equal((await f.repo.administrationContext()).hierarchyRevision,2);
 });

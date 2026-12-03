@@ -30,8 +30,8 @@ test('Description-only update changes node version/audit but not hierarchy revis
     const f=adminFixture();const result=await f.run(update());assert.equal(result.result.version,2);assert.equal(result.result.hierarchyRevision,2);
     assert.equal(f.state.allocations[1].description,'Edited');assert.equal(f.state.allocation_audits.length,1);
 });
-test('No-op rename retains legacy revision and metadata version increments',async()=>{
-    const f=adminFixture();await f.run(update({changes:{name:'Leaf'}}));assert.equal(f.state.allocation_hierarchy_control[0].revision,3);assert.equal(f.state.allocations[1].version,2);
+test('Normalized no-op rename rejects and rolls back every persisted effect',async()=>{
+    const f=adminFixture(),before=clone(f.state);await assert.rejects(f.run(update({changes:{name:' Leaf '}})),hasCode('VALIDATION_ERROR'));assert.deepEqual(f.state,before);
 });
 test('Policy version creation uses original counter and transaction-bound hierarchy snapshot',async()=>{
     const f=adminFixture();const result=await f.run(version(f));assert.equal(result.result.version,1);assert.equal(f.state.allocation_policy_state[0].lastVersion,1);
@@ -141,9 +141,9 @@ test('No nested transactions and no finance/balance/ledger writes',async()=>{
     assert.deepEqual({physical:f.state.physical_balances,allocation:f.state.allocation_balances,pl:f.state.physical_ledgers,al:f.state.allocation_ledgers},before);
     assert.ok(f.calls.filter(c=>c[1]==='write').every(c=>c[2]&&!/balance|ledger/.test(c[0])));
 });
-test('Hierarchy rename preserves Cash In stale-policy protection',async()=>{
+test('Hierarchy rename preserves the active Cash In policy',async()=>{
     const f=await seeded();await f.run(activate());await f.run(command('UPDATE_NODE_METADATA',{allocationId:LEAF,changes:{name:'Renamed'},expectedNodeVersion:1},3));
-    await assert.rejects(f.policies.getActiveVersion(),/stale/);
+    assert.equal((await f.policies.getActiveVersion()).version,1);assert.equal(f.state.allocation_hierarchy_control[0].revision,2);
 });
 test('Ledger missing unique index fails closed without mutations',async()=>{
     const f=adminFixture();f.faults.indexes=false;await assert.rejects(f.run(create()),hasCode('ADMIN_DATA_INVALID'));assert.equal(f.state.allocations.length,2);
@@ -389,4 +389,40 @@ test('Throwing or rejected diagnostic hooks cannot replace confirmed outcome',as
         f.client.startSession=()=>{const session=start();session.endSession=async()=>{throw new Error('cleanup');};return session;};
         assert.equal((await f.run(create())).changed,true);
     }
+});
+
+for (const [label,id,changes] of [['LEAF rename',LEAF,{name:'Renamed'}],['GROUP rename',ROOT,{name:'Renamed'}],['description',LEAF,{description:'Updated'}],['combined',LEAF,{name:'Renamed',description:'Updated'}],['unchanged name with changed description',LEAF,{name:'Leaf',description:'Updated'}]]) test(`Metadata ${label} retains active policy, fence and immutable snapshot`,async()=>{
+    const f=await seeded();await f.run(activate());const snapshot=clone(f.state.allocation_policy_versions),pointer=clone(f.state.allocation_policy_state),fence=f.state.allocation_hierarchy_control[0].fenceVersion;
+    const cmd=command('UPDATE_NODE_METADATA',{allocationId:id,changes,expectedNodeVersion:1},3),result=await f.run(cmd);
+    assert.equal(result.result.version,2);assert.equal(result.result.hierarchyRevision,2);assert.equal(result.result.activationRevision,1);
+    assert.equal(f.state.allocation_hierarchy_control[0].fenceVersion,fence+1);assert.deepEqual(f.state.allocation_policy_state,pointer);assert.deepEqual(f.state.allocation_policy_versions,snapshot);
+    assert.equal(f.state.allocation_audits.length,1);assert.equal(f.state.allocation_audits[0].action,'ALLOCATION_METADATA_UPDATED');
+    const session=f.client.startSession();try{await session.withTransaction(async()=>assert.equal((await CashInPostingService.prototype.readLockedActivePolicy.call({policies:f.policies},session)).version,1),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});}finally{await session.endSession();}
+    const before=clone(f.state);assert.equal((await f.run(cmd)).replayed,true);assert.deepEqual(f.state,before);
+    await assert.rejects(f.run({...cmd,changes:{description:'Different intent'}}),hasCode('ADMIN_REQUEST_CONFLICT'));
+});
+for (const changes of [{description:'  '},{name:' Leaf ',description:' ' }]) test(`No-op metadata ${JSON.stringify(changes)} has no committed fence, audit or claim`,async()=>{
+    const f=adminFixture(),before=clone(f.state);await assert.rejects(f.run(update({changes})),hasCode('VALIDATION_ERROR'));assert.deepEqual(f.state,before);
+});
+for (const [extras,code] of [[{expectedNodeVersion:2},'NODE_VERSION_CONFLICT'],[{expectedHierarchyRevision:1},'HIERARCHY_REVISION_CONFLICT']]) test(`Stale no-op preserves ${code}`,async()=>{
+    const f=adminFixture(),before=clone(f.state);await assert.rejects(f.run(update({changes:{name:'Leaf'},...extras})),hasCode(code));assert.deepEqual(f.state,before);
+});
+test('Metadata audit failure rolls back node, fence and idempotency claim',async()=>{
+    const f=adminFixture(),before=clone(f.state);f.faults.write=n=>n==='allocation_audits';await assert.rejects(f.run(update({changes:{name:'Renamed'}})),/Injected/);assert.deepEqual(f.state,before);
+});
+test('Structurally compatible historical version activates after rename without rewriting snapshots',async()=>{
+    const f=await seeded();await f.run(activate());await f.run(command('CREATE_POLICY_VERSION',{input:f.shares,expectedLastVersion:1},3));
+    const snapshots=clone(f.state.allocation_policy_versions);await f.run(command('UPDATE_NODE_METADATA',{allocationId:LEAF,changes:{name:'New name'},expectedNodeVersion:1},4));
+    const result=await f.run(activate(2,{expectedActiveVersion:1,expectedActivationRevision:1},5));assert.equal(result.changed,true);assert.equal(result.result.activationRevision,2);assert.deepEqual(f.state.allocation_policy_versions,snapshots);
+});
+test('Structural create still invalidates policy and rejects Cash In gate',async()=>{
+    const f=await seeded();await f.run(activate());await f.run(command('CREATE_NODE',{input:{name:'New leaf',nodeKind:'LEAF',parentId:ROOT}},3));
+    assert.equal(f.state.allocation_hierarchy_control[0].revision,3);await assert.rejects(f.policies.getActiveVersion(),/stale/);
+    const session=f.client.startSession();try{await assert.rejects(session.withTransaction(()=>CashInPostingService.prototype.readLockedActivePolicy.call({policies:f.policies},session),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}}),/active, current/);}finally{await session.endSession();}
+});
+test('Concurrent metadata, activation and Cash In gate preserve fence and active snapshot',async()=>{
+    const f=await seeded();await f.run(activate());await f.run(command('CREATE_POLICY_VERSION',{input:f.shares,expectedLastVersion:1},3));const snapshots=clone(f.state.allocation_policy_versions);
+    const read=async()=>{const session=f.client.startSession();try{return await session.withTransaction(()=>CashInPostingService.prototype.readLockedActivePolicy.call({policies:f.policies},session),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});}finally{await session.endSession();}};
+    const results=await Promise.allSettled([f.run(command('UPDATE_NODE_METADATA',{allocationId:LEAF,changes:{name:'Concurrent'},expectedNodeVersion:1},4)),f.run(activate(2,{expectedActiveVersion:1,expectedActivationRevision:1},5)),read()]);
+    assert.ok(results.every(r=>r.status==='fulfilled'),JSON.stringify(results));assert.equal(f.state.allocation_hierarchy_control[0].revision,2);assert.equal(f.state.allocation_policy_state[0].activeHierarchyRevision,2);assert.equal(f.state.allocations[1].version,2);assert.deepEqual(f.state.allocation_policy_versions,snapshots);
 });

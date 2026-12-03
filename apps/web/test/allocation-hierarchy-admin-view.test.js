@@ -196,3 +196,8 @@ test('Explicit ROOT option maps to null without automatic node creation',()=>vie
  parent.props['onUpdate:modelValue'](ROOT);await flush();parent.props['onUpdate:modelValue']('');await flush();
  assert.equal(v.posts.length,0);v.state.name='Root node';await v.submit();assert.equal(v.posts[0].body.input.parentId,null);
 }));
+
+test('Metadata dialog explains compatibility while structural creation keeps STALE warning',()=>view({},async v=>{
+ find(v.root,n=>n.props.id==='hierarchy-edit-node').props['onUpdate:modelValue'](LEAF);await flush();await v.click('Edit Metadata');assert.match(text(v.root),/tanpa mengubah struktur maupun kompatibilitas policy/);assert.doesNotMatch(text(v.root),/Perubahan nama dapat membuat policy STALE/);
+ await v.click('Batal');await v.click('Create GROUP');assert.match(text(v.root),/Policy aktif mungkin menjadi STALE/);
+}));
