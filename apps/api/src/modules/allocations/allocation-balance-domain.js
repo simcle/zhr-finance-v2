@@ -104,6 +104,10 @@ function isValidSequence(value) {
 }
 
 export function normalizeAllocationBalanceMovement(input) {
+    return normalizeMovement(input, false);
+}
+
+function normalizeMovement(input, reversal) {
     assertPlainObject(input, 'Allocation movement');
 
     for (const field of Object.keys(input)) {
@@ -125,7 +129,7 @@ export function normalizeAllocationBalanceMovement(input) {
     if (
         !ALLOWED_TRANSACTION_TYPES.has(
             input.transactionType
-        )
+        ) && !(reversal && input.transactionType === 'CASH_IN_REVERSAL')
     ) {
         invalid('Unsupported allocation transaction type');
     }
@@ -224,8 +228,24 @@ export function applyAllocationBalanceMovement({
     currentBalance = null,
     node
 }) {
-    const command =
-        normalizeAllocationBalanceMovement(movement);
+    const command = normalizeAllocationBalanceMovement(movement);
+    return calculateAllocationTransition(command, currentBalance, node);
+}
+
+// Dedicated compensation path. Existing normal posting eligibility is unchanged.
+export function normalizeAllocationReversalMovement(input) {
+    if (!isPlainObject(input) || input.transactionType !== 'CASH_IN_REVERSAL' || input.direction !== 'OUT') {
+        invalid('Only CASH_IN_REVERSAL OUT is supported');
+    }
+    return normalizeMovement(input, true);
+}
+
+export function applyAllocationReversalMovement({ movement, currentBalance = null, node }) {
+    return calculateAllocationTransition(normalizeAllocationReversalMovement(movement), currentBalance, node);
+}
+
+function calculateAllocationTransition(command, currentBalance, node) {
+
 
     assertPostingNode(
         node,

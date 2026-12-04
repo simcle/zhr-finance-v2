@@ -1,3 +1,4 @@
+import { publicCashInReporting, publicMovementRevisionFields } from './cash-in-reporting-read.js';
 import { USER_ROLE, ALLOCATION_STATUS } from '@zhr-finance/contracts';
 import {
     parseAllocationMovementQuery,
@@ -22,19 +23,19 @@ export function publicAllocationMovementReport(report) {
     if (report.timezone !== period.timezone || report.periodStart !== period.periodStart.toISOString() || report.periodEndExclusive !== period.periodEndExclusive.toISOString() || report.metadataBasis !== 'current' || report.dateBasis !== 'postedAt' || report.status !== 'POSTED' || report.allocation.nodeKind !== 'LEAF' || !Object.values(ALLOCATION_STATUS).includes(report.allocation.status)) bad();
     const cutoffExclusive = date(report.cutoffExclusive),snapshotAt = date(report.snapshotAt);
     const totals = {
-        cashIn:metric(report.totals.cashIn),cashOut:metric(report.totals.cashOut),
+        ...publicCashInReporting(report.totals,report.totals.cashIn), cashIn:metric(report.totals.cashIn),cashOut:metric(report.totals.cashOut),
         reallocationIn:metric(report.totals.reallocationIn),reallocationOut:metric(report.totals.reallocationOut),
         netExternalAllocation:integer(report.totals.netExternalAllocation),netAllocationMovement:integer(report.totals.netAllocationMovement),
         movementCount:uint(report.totals.movementCount),transactionCount:uint(report.totals.transactionCount)
     };
-    if (BigInt(totals.netExternalAllocation) !== BigInt(totals.cashIn.amount)-BigInt(totals.cashOut.amount) || BigInt(totals.netAllocationMovement) !== BigInt(totals.netExternalAllocation)+BigInt(totals.reallocationIn.amount)-BigInt(totals.reallocationOut.amount) || BigInt(totals.movementCount) !== ['cashIn','cashOut','reallocationIn','reallocationOut'].reduce((sum,key) => sum+BigInt(totals[key].count),0n) || totals.transactionCount !== totals.movementCount) bad();
+    if (BigInt(totals.netExternalAllocation) !== BigInt(totals.netCashIn)-BigInt(totals.cashOut.amount) || BigInt(totals.netAllocationMovement) !== BigInt(totals.netExternalAllocation)+BigInt(totals.reallocationIn.amount)-BigInt(totals.reallocationOut.amount) || BigInt(totals.movementCount) !== ['cashIn','cashOut','reallocationIn','reallocationOut','reversalDebits'].reduce((sum,key) => sum+BigInt(totals[key].count),0n) || totals.transactionCount !== totals.movementCount) bad();
     const pagination = report.pagination;
     if (!Array.isArray(report.rows) || !Number.isInteger(pagination.limit) || pagination.limit < 1 || pagination.limit > 100 || report.rows.length > pagination.limit || typeof pagination.hasMore !== 'boolean' || (pagination.hasMore ? typeof pagination.nextCursor !== 'string' || report.rows.length !== pagination.limit : pagination.nextCursor !== null)) bad();
     let previous = null;
     const rows = report.rows.map(row => {
-        if (!['CASH_IN','CASH_OUT','ALLOCATION_REALLOCATION'].includes(row.type) || !['IN','OUT'].includes(row.direction) || row.type === 'CASH_IN' && row.direction !== 'IN' || row.type === 'CASH_OUT' && row.direction !== 'OUT') bad();
+        if (!['CASH_IN','CASH_OUT','ALLOCATION_REALLOCATION','CASH_IN_REVERSAL'].includes(row.type) || !['IN','OUT'].includes(row.direction) || row.type === 'CASH_IN' && row.direction !== 'IN' || ['CASH_OUT','CASH_IN_REVERSAL'].includes(row.type) && row.direction !== 'OUT') bad();
         const result = {
-            transactionId:id(row.transactionId),transactionNo:text(row.transactionNo),type:row.type,postedAt:date(row.postedAt),direction:row.direction,
+            ...publicMovementRevisionFields(row), transactionId:id(row.transactionId),transactionNo:text(row.transactionNo),type:row.type,postedAt:date(row.postedAt),direction:row.direction,
             amount:positive(row.amount),sequence:positive(row.sequence),balanceBefore:uint(row.balanceBefore),balanceAfter:uint(row.balanceAfter),
             counterpartyAllocationId:row.counterpartyAllocationId === null ? null : id(row.counterpartyAllocationId)
         };
@@ -69,7 +70,7 @@ export async function registerAllocationMovementReadRoutes(app,{allocationMoveme
             const validation = error instanceof AllocationMovementQueryError || target;
             const missing = error instanceof AllocationMovementNotFoundError;
             return reply.code(validation ? 400 : missing ? 404 : 500).send({ error:{
-                code:validation ? 'VALIDATION_ERROR' : missing ? 'NOT_FOUND' : error instanceof AllocationMovementDataError ? 'ALLOCATION_MOVEMENT_DATA_INVALID' : 'INTERNAL_ERROR',
+                code:validation ? 'VALIDATION_ERROR' : missing ? 'NOT_FOUND' : error instanceof AllocationMovementDataError || error?.code==='REVISION_DATA_INVALID' ? 'ALLOCATION_MOVEMENT_DATA_INVALID' : 'INTERNAL_ERROR',
                 message:target ? 'Select one Allocation LEAF; GROUP movement reports are not supported.' : validation ? error.message : missing ? 'Allocation LEAF not found.' : 'Allocation movement report is unavailable.',
                 requestId:request.id
             } });

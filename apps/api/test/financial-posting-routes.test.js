@@ -642,3 +642,12 @@ test('Reallocation request cannot select Physical Account', async () => {
         assert.equal(calls.length, 0);
     });
 });
+
+for(const [path,body] of [[PATHS.cashIn,cashInBody],[PATHS.cashOut,cashOutBody],[PATHS.reallocation,reallocationBody]]){
+    test(`Read-type recognition cannot enable reversal through ${path}`,async()=>withApp(async({app,calls})=>{
+        const response=await request(app,path,body({type:'CASH_IN_REVERSAL',reversesTransactionId:ACTOR_ID.toHexString()}));
+        assert.equal(response.statusCode,400);assert.equal(response.json().error.code,'VALIDATION_ERROR');assert.equal(calls.length,0);
+        const unsupported=await request(app,`/api/v1/transactions/${ACTOR_ID}/reversal`,{reason:'Synthetic reason'});
+        assert.equal(unsupported.statusCode,404);assert.equal(calls.length,0);
+    }));
+}

@@ -1,3 +1,5 @@
+import { cashInReporting } from '@zhr-finance/contracts';
+import { REVISION_FIELDS, revisionReadRows, revisionReportFields } from '../transactions/cash-in-revision-read.js';
 import {reportSnapshot,reportWait,boundedRead,exportRows,EXPORT_MAX_ROWS} from './report-export-budget.js';
 import { ObjectId } from 'mongodb';
 import { ACCOUNT_TYPE, ACCOUNT_STATUS } from '@zhr-finance/contracts';
@@ -34,7 +36,7 @@ export function accountMovementPipeline(parsed, cutoff) {
     return [
         {$match:{status:'POSTED',postedAt:{$gte:parsed.periodStart,$lt:new Date(Math.min(parsed.periodEndExclusive.getTime(),cutoff.getTime()))},$or:[{accountId},{sourceAccountId:accountId},{destinationAccountId:accountId}]}},
         {$sort:{postedAt:-1,_id:-1}},
-        {$project:{transactionNo:1,type:1,status:1,postedAt:1,amount:1,accountId:1,sourceAccountId:1,destinationAccountId:1}},
+        {$project:{...REVISION_FIELDS,transactionNo:1,type:1,status:1,postedAt:1,amount:1,accountId:1,sourceAccountId:1,destinationAccountId:1}},
         {$lookup:{from:'physical_account_ledgers',localField:'_id',foreignField:'transactionId',pipeline:[{$limit:3},{$project:{transactionId:1,accountId:1,entryNo:1,direction:1,amount:1,sequence:1,balanceBefore:1,balanceAfter:1}}],as:'ledgers'}}
     ];
 }
@@ -43,13 +45,13 @@ export function accountMovementPipeline(parsed, cutoff) {
 export function accountMovementIntegrityPipeline(accountId) {
     return [{$match:{accountId:new ObjectId(accountId)}},
         {$lookup:{from:'financial_transactions',localField:'transactionId',foreignField:'_id',pipeline:[{$project:{accountId:1,sourceAccountId:1,destinationAccountId:1,type:1,postedAt:1}}],as:'parent'}},
-        {$match:{$expr:{$or:[{$ne:[{$size:'$parent'},1]},{$ne:[{$type:{$arrayElemAt:['$parent.postedAt',0]}},'date']},{$not:[{$in:['$accountId',[{$arrayElemAt:['$parent.accountId',0]},{$arrayElemAt:['$parent.sourceAccountId',0]},{$arrayElemAt:['$parent.destinationAccountId',0]}]]}]},{$not:[{$in:[{$arrayElemAt:['$parent.type',0]},['CASH_IN','CASH_OUT','BOOK_TRANSFER']]}]}]}}},{$limit:1},{$project:{_id:1}}];
+        {$match:{$expr:{$or:[{$ne:[{$size:'$parent'},1]},{$ne:[{$type:{$arrayElemAt:['$parent.postedAt',0]}},'date']},{$not:[{$in:['$accountId',[{$arrayElemAt:['$parent.accountId',0]},{$arrayElemAt:['$parent.sourceAccountId',0]},{$arrayElemAt:['$parent.destinationAccountId',0]}]]}]},{$not:[{$in:[{$arrayElemAt:['$parent.type',0]},['CASH_IN','CASH_OUT','BOOK_TRANSFER','CASH_IN_REVERSAL']]}]}]}}},{$limit:1},{$project:{_id:1}}];
 }
 export function classifyAccountMovement(transaction, accountId) {
     const transactionId=id(transaction._id);
     if (!text(transaction.transactionNo) || transaction.status!=='POSTED' || !(transaction.postedAt instanceof Date) || !Number.isFinite(transaction.postedAt.getTime()) || !uint(transaction.amount) || transaction.amount===0 || !Array.isArray(transaction.ledgers)) fail();
     const transfer=transaction.type==='BOOK_TRANSFER';
-    if (!transfer && !['CASH_IN','CASH_OUT'].includes(transaction.type)) fail();
+    if (!transfer && !['CASH_IN','CASH_OUT','CASH_IN_REVERSAL'].includes(transaction.type)) fail();
     const source=transfer?id(transaction.sourceAccountId):id(transaction.accountId);
     const destination=transfer?id(transaction.destinationAccountId):null;
     if (transfer && source===destination || ![source,destination].includes(accountId) || transaction.ledgers.length!==(transfer?2:1)) fail();
@@ -61,13 +63,14 @@ export function classifyAccountMovement(transaction, accountId) {
         if(id(row.transactionId)!==transactionId || row.direction!==direction || row.entryNo!==entryNo || row.amount!==transaction.amount || !uint(row.sequence) || row.sequence===0 || !uint(row.balanceBefore) || !uint(row.balanceAfter) || BigInt(row.balanceBefore)+(direction==='IN'?1n:-1n)*BigInt(row.amount)!==BigInt(row.balanceAfter))fail();
         if(owner===accountId)selected=row;
     }
-    const category=transfer?(selected.direction==='IN'?'transferIn':'transferOut'):(transaction.type==='CASH_IN'?'externalCashIn':'externalCashOut');
-    return {category,row:{transactionId,transactionNo:transaction.transactionNo,type:transaction.type,postedAt:transaction.postedAt.toISOString(),direction:selected.direction,amount:selected.amount,sequence:selected.sequence,balanceBefore:selected.balanceBefore,balanceAfter:selected.balanceAfter,counterpartyAccountId:transfer?(source===accountId?destination:source):null}};
+    const category=transfer?(selected.direction==='IN'?'transferIn':'transferOut'):(transaction.type==='CASH_IN'?'externalCashIn':transaction.type==='CASH_IN_REVERSAL'?'reversalDebits':'externalCashOut');
+    return {category,row:{...revisionReportFields(transaction),transactionId,transactionNo:transaction.transactionNo,type:transaction.type,postedAt:transaction.postedAt.toISOString(),direction:selected.direction,amount:selected.amount,sequence:selected.sequence,balanceBefore:selected.balanceBefore,balanceAfter:selected.balanceAfter,counterpartyAccountId:transfer?(source===accountId?destination:source):null}};
 }
 export async function buildAccountMovementReport({account,transactions,parsed,cutoff,snapshotAt}) {
     if(id(account._id)!==parsed.accountId || !text(account.code) || !text(account.name) || !Object.values(ACCOUNT_TYPE).includes(account.type) || !Object.values(ACCOUNT_STATUS).includes(account.status))fail();
-    const totals=Object.fromEntries(['externalCashIn','externalCashOut','transferIn','transferOut'].map(key=>[key,{amount:0n,count:0n}]));
+    const totals=Object.fromEntries(['externalCashIn','externalCashOut','transferIn','transferOut','reversalDebits'].map(key=>[key,{amount:0n,count:0n}]));
     const rows=[]; let previous=null;
+    const ordinaryCashIn={amount:0,count:0},replacementCredits={amount:0,count:0};
     for await (const transaction of transactions) {
         if(transaction.postedAt<parsed.periodStart || transaction.postedAt>=parsed.periodEndExclusive || transaction.postedAt>=cutoff)fail();
         const {category,row}=classifyAccountMovement(transaction,parsed.accountId);
@@ -75,19 +78,22 @@ export async function buildAccountMovementReport({account,transactions,parsed,cu
         previous=row;
         totals[category].amount+=BigInt(row.amount);totals[category].count++;
         number(totals[category].amount);number(totals[category].count);
+        if(category==='externalCashIn'){const metric=transaction.correctionTransactionId?replacementCredits:ordinaryCashIn;
+            metric.amount=number(BigInt(metric.amount)+BigInt(row.amount));metric.count=number(BigInt(metric.count)+1n);}
         if((!parsed.after || row.postedAt<parsed.after.postedAt || row.postedAt===parsed.after.postedAt && row.transactionId<parsed.after.id) && rows.length<=parsed.limit)rows.push(row);
     }
-    const netExternalMovement=number(totals.externalCashIn.amount-totals.externalCashOut.amount);
-    const netAccountMovement=number(totals.externalCashIn.amount+totals.transferIn.amount-totals.externalCashOut.amount-totals.transferOut.amount);
+    let cashIn;try{cashIn=cashInReporting({ordinaryCashIn,replacementCredits,reversalDebits:{amount:number(totals.reversalDebits.amount),count:number(totals.reversalDebits.count)}});}catch{fail();}
+    const netExternalMovement=number(BigInt(cashIn.netCashIn)-totals.externalCashOut.amount);
+    const netAccountMovement=number(BigInt(cashIn.netCashIn)+totals.transferIn.amount-totals.externalCashOut.amount-totals.transferOut.amount);
     const transactionCount=number(Object.values(totals).reduce((sum,r)=>sum+r.count,0n));
     const hasMore=rows.length>parsed.limit;if(hasMore)rows.pop();const last=rows.at(-1);
     return {account:{accountId:parsed.accountId,code:account.code,name:account.name,type:account.type,status:account.status},metadataBasis:'current',month:parsed.month,timezone:parsed.timezone,periodStart:parsed.periodStart.toISOString(),periodEndExclusive:parsed.periodEndExclusive.toISOString(),cutoffExclusive:cutoff.toISOString(),snapshotAt,dateBasis:'postedAt',status:'POSTED',
-        totals:{...Object.fromEntries(Object.entries(totals).map(([key,r])=>[key,{amount:number(r.amount),count:number(r.count)}])),netExternalMovement,netAccountMovement,transactionCount},rows,pagination:{limit:parsed.limit,hasMore,nextCursor:hasMore?Buffer.from(JSON.stringify({v:1,accountId:parsed.accountId,month:parsed.month,postedAt:last.postedAt,id:last.transactionId})).toString('base64url'):null}};
+        totals:{...Object.fromEntries(Object.entries(totals).map(([key,r])=>[key,{amount:number(r.amount),count:number(r.count)}])),...cashIn,netExternalMovement,netAccountMovement,transactionCount},rows,pagination:{limit:parsed.limit,hasMore,nextCursor:hasMore?Buffer.from(JSON.stringify({v:1,accountId:parsed.accountId,month:parsed.month,postedAt:last.postedAt,id:last.transactionId})).toString('base64url'):null}};
 }
 export class AccountMovementReadRepository {
     constructor({client,databaseName,now=()=>new Date()}) {
         if(!client||!databaseName)throw new TypeError('MongoDB client and databaseName required.');
-        this.client=client;this.now=now;const db=client.db(databaseName);
+        this.client=client;this.now=now;const db=client.db(databaseName);this.database=db;
         this.accounts=db.collection('physical_accounts');this.transactions=db.collection('financial_transactions');this.ledgers=db.collection('physical_account_ledgers');
     }
     readForExport(query,context) { return this.read(query,context); }
@@ -103,7 +109,7 @@ export class AccountMovementReadRepository {
             const invalid=context?await boundedRead(probe,context,1):await probe.toArray();
             if(invalid.length)fail();
             const cursor=this.transactions.aggregate(accountMovementPipeline(parsed,cutoff),{...options,allowDiskUse:false,batchSize:100});
-            try{return await buildAccountMovementReport({account,transactions:context?exportRows(cursor,context):cursor,parsed,cutoff,snapshotAt:this.now().toISOString()});}finally{await cursor.close();}
+            try{return await buildAccountMovementReport({account,transactions:revisionReadRows(context?exportRows(cursor,context):cursor,{database:this.database,session,context}),parsed,cutoff,snapshotAt:this.now().toISOString()});}finally{await cursor.close();}
         });
     }
 }

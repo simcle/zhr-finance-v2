@@ -12,7 +12,7 @@ const filename=new URL('../src/views/FinancialTransactionDetailView.vue',import.
 const {descriptor,errors}=parse(readFileSync(filename,'utf8'));assert.deepEqual(errors,[]);
 const script=compileScript(descriptor,{id:'detail-view-test'});
 const template=compileTemplate({source:descriptor.template.content,filename:filename.pathname,id:'detail-view-test',compilerOptions:{mode:'function',bindingMetadata:script.bindings}});assert.deepEqual(template.errors,[]);
-const code=script.content.replace(/^import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/gm,(_m,b,s)=>`const ${b} = imports[${JSON.stringify(s)}];`).replace('export default','return');
+const code=script.content.replace(/^import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"];?/gm,(_m,b,s)=>`const ${b} = imports[${JSON.stringify(s)}]${b.trim().startsWith('{') ? '' : '.default'};`).replace('export default','return');
 function hostNode(type, text = '') {
     return { type, tagName: type.toUpperCase(), text, children: [], parent: null, props: {}, listeners: {},
         getRootNode() { let root = this; while (root.parent) root = root.parent; return root; },
@@ -46,7 +46,7 @@ const entry={id:'entry',entryNo:1,direction:'OUT',amount:5000,balanceBefore:1000
 async function view(options,run){
  const calls=[],nav=[],metadataCalls=[];const auth=Vue.reactive({isAuthenticated:true,sessionEpoch:1,user:{id:'user',role:options.role??'ADMIN'},invalidateSession(){calls.push('logout');this.isAuthenticated=false;}});const detail={...base,type:options.type??'CASH_IN'};
  const ledgers=options.ledger??{physicalLedger:[entry],allocationLedger:[{...entry,id:'allocation-entry',direction:'IN'}]};
- const component=new Function('imports',code)({vue:Vue,'lucide-vue-next':Icons,'../stores/auth.js':{useAuthStore:()=>auth},'../services/api.js':{ApiError,apiRequest:async path=>{metadataCalls.push(path);return options.metadata?options.metadata(path):{};}},'../services/financial-transactions.js':{getFinancialTransaction:async id=>{calls.push(['detail',id]);return options.read?options.read():detail;},getFinancialTransactionLedger:async id=>{calls.push(['ledger',id]);return ledgers;}},'../utils/money.js':{formatRupiah},'../utils/transaction-history.js':History,'../utils/transaction-detail.js':{transactionReferenceFields},'vue-router':{useRoute:()=>({params:{id:ID},fullPath:`/transactions/${ID}`}),useRouter:()=>({replace:async target=>nav.push(target)})}});
+ const component=new Function('imports',code)({vue:Vue,'lucide-vue-next':Icons,'../stores/auth.js':{useAuthStore:()=>auth},'../services/api.js':{ApiError,apiRequest:async path=>{metadataCalls.push(path);return options.metadata?options.metadata(path):{};}},'../services/financial-transactions.js':{getFinancialTransaction:async id=>{calls.push(['detail',id]);return options.read?options.read():detail;},getFinancialTransactionLedger:async id=>{calls.push(['ledger',id]);return ledgers;}},'../utils/money.js':{formatRupiah},'../utils/transaction-history.js':History,'../utils/transaction-detail.js':{transactionReferenceFields},'../components/transactions/CashInRevisionActions.vue':{default:{setup:()=>()=>null}},'vue-router':{useRoute:()=>({params:{id:ID},fullPath:`/transactions/${ID}`}),useRouter:()=>({replace:async target=>nav.push(target)})}});
  component.render=new Function('Vue',template.code)(Vue);
  component.components={RouterLink:{props:['to'],setup:(p,{slots})=>()=>Vue.h('a',{'data-target':p.to},slots.default?.())}};
  const root=hostNode('root'),vnode=Vue.createVNode(component);renderer.render(vnode,root);await flush();
@@ -79,3 +79,13 @@ for(const response of ['failure','mismatch','empty'])test(`Account metadata ${re
 test('Metadata 401 uses existing session invalidation and redirect',async()=>view({...metadataOptions,metadata:()=>{throw new ApiError(401,'UNAUTHORIZED','Expired');}},async v=>{assert.ok(v.calls.includes('logout'));assert.equal(v.nav[0].name,'login');}));
 test('Unknown role cannot request account metadata',async()=>view({...metadataOptions,role:'UNKNOWN',metadata:()=>assert.fail('must not query')},async v=>{assert.deepEqual(v.metadataCalls,[]);assert.ok(v.text().includes(ACCOUNT_ID));}));
 test('Empty non-transfer allocation ledger has neutral compact state',async()=>view({type:'CASH_OUT',ledger:{physicalLedger:[entry],allocationLedger:[]}},async v=>{assert.match(v.text(),/Tidak ada pergerakan Allocation Ledger/);assert.equal(find(v.root,n=>n.props['aria-label']==='Allocation Ledger'),null);}));
+
+test('Revision Detail shows exact linked source/replacement, reason, actor and historical policy without actions',async()=>{
+    const source='507f1f77bcf86cd799439012',replacement='507f1f77bcf86cd799439013';
+    await view({read:()=>({...base,type:'CASH_IN_REVERSAL',reversesTransactionId:source,replacementTransactionId:replacement,
+        operation:'CORRECT_CASH_IN',reason:'Incorrect receipt amount',postedBy:'507f1f77bcf86cd799439014',historicalPolicy:{id:'policy',version:2,name:'Historical policy name'}})},async v=>{
+        assert.match(v.text(),/Cash In Reversal/);assert.match(v.text(),/Incorrect receipt amount/);assert.match(v.text(),/Historical policy name/);
+        for(const id of [source,replacement])assert.ok(find(v.root,node=>node.type==='a'&&node.props['data-target']?.params?.id===id));
+        assert.doesNotMatch(v.text(),/Confirm Reversal|Confirm Correction/);assert.equal(v.calls.filter(call=>call[0]==='detail').length,1);
+    });
+});

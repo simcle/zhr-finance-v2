@@ -119,7 +119,7 @@ export async function registerCashOutSummaryReadRoutes(app, { cashOutSummary, gu
             return publicCashOutSummary(await cashOutSummary.read(request.query), request.query);
         } catch (error) {
             const invalid = error instanceof CashOutSummaryQueryError, missing = error instanceof CashOutSummaryNotFoundError;
-            const large = error instanceof CashOutSummaryLimitError, corrupt = error instanceof CashOutSummaryDataError;
+            const large = error instanceof CashOutSummaryLimitError, corrupt = error instanceof CashOutSummaryDataError || error?.code==='REVISION_DATA_INVALID';
             return reply.code(invalid ? 400 : missing ? 404 : large ? 503 : 500).send({ error: {
                 code: invalid ? 'VALIDATION_ERROR' : missing ? 'NOT_FOUND' : large ? 'CASH_OUT_SUMMARY_TOO_LARGE' : corrupt ? 'CASH_OUT_SUMMARY_DATA_INVALID' : 'INTERNAL_ERROR',
                 message: invalid ? error.message : missing ? 'Report target not found.' : large ? 'Cash Out Summary exceeds the supported read scope; no partial report was produced.' : 'Cash Out Summary is unavailable.',

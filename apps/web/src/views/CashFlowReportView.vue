@@ -14,13 +14,14 @@
             <template v-if="state.data">
                 <p class="report-meta">Periode {{ state.data.month }} · Asia/Jakarta (WIB) · POSTED · basis postedAt.<br>Cutoff eksklusif: {{ formatWibDateTime(state.data.cutoffExclusive) }}. Laporan dapat berubah karena transaksi yang terlambat commit.</p>
                 <div class="report-kpis"><article v-for="card in cards" :key="card.label" class="report-panel"><h2>{{ card.label }}</h2><strong>{{ formatRupiah(card.metric.amount) }}</strong><p>{{ card.metric.count === undefined ? 'Arus kas eksternal, bukan laba akuntansi' : `${card.metric.count} transaksi` }}<span v-if="card.internal"> · Pergerakan internal</span></p></article></div>
+                <p v-if="state.data.totals.ordinaryCashIn" class="report-meta">Ordinary Cash In {{ formatRupiah(state.data.totals.ordinaryCashIn.amount) }} · Replacement {{ formatRupiah(state.data.totals.replacementCredits.amount) }} · Reversal {{ formatRupiah(state.data.totals.reversalDebits.amount) }} · Net Cash In {{ formatRupiah(state.data.totals.netCashIn) }}. Reversal adalah penyesuaian Cash In, bukan Cash Out.</p>
                 <section class="report-panel report-internal" aria-label="Aktivitas internal"><h2>Allocation Reallocation</h2><p>{{ formatRupiah(state.data.totals.allocationReallocation.amount) }} · {{ state.data.totals.allocationReallocation.count }} transaksi. Pemindahan Allocation internal; tidak termasuk arus kas eksternal.</p></section>
                 <section class="report-panel" aria-labelledby="daily-chart-title">
                     <h2 id="daily-chart-title">Arus kas harian — {{ state.data.month }}</h2>
-                    <p class="chart-legend"><span>■ Cash In</span><span>■ Cash Out</span></p>
-                    <p v-if="externalEmpty" role="status" class="report-meta">Tidak ada Cash In atau Cash Out POSTED pada periode ini hingga cutoff.</p>
+                    <p class="chart-legend"><span>■ Gross Cash In</span><span>■ Cash Out</span><span style="color:#b45309">■ Cash In Reversal</span></p>
+                    <p v-if="externalEmpty" role="status" class="report-meta">Tidak ada Cash In, reversal, atau Cash Out POSTED pada periode ini hingga cutoff.</p>
                     <svg v-else viewBox="-110 0 1110 140" role="img" aria-labelledby="cash-flow-chart-title cash-flow-chart-description">
-                        <title id="cash-flow-chart-title">Cash In dan Cash Out harian</title><desc id="cash-flow-chart-description">Grafik menggunakan skala piksel; nominal Rupiah lengkap dan net harian tersedia pada tabel di bawah.</desc>
+                        <title id="cash-flow-chart-title">Gross Cash In, Cash In Reversal, dan Cash Out harian</title><desc id="cash-flow-chart-description">Grafik menggunakan skala piksel; nominal Rupiah lengkap dan net harian tersedia pada tabel di bawah.</desc>
                         <g class="chart-y-axis" aria-label="Skala Rupiah">
                             <g v-for="tick in chartScale.ticks" :key="tick.value.toString()" class="chart-y-tick">
                                 <line x1="30" :y1="tick.y" x2="990" :y2="tick.y" :stroke="tick.value === 0n ? '#cbd5e1' : '#e2e8f0'" />
@@ -30,12 +31,13 @@
                         <g v-for="(day,index) in state.data.daily" :key="day.date">
                             <rect :x="35+index*30" :y="105-barHeight(day.cashIn.amount)" width="10" :height="barHeight(day.cashIn.amount)" fill="#2563eb"><title>{{ day.date }} Cash In {{ formatRupiah(day.cashIn.amount) }}</title></rect>
                             <rect :x="47+index*30" :y="105-barHeight(day.cashOut.amount)" width="10" :height="barHeight(day.cashOut.amount)" fill="#64748b"><title>{{ day.date }} Cash Out {{ formatRupiah(day.cashOut.amount) }}</title></rect>
+                            <rect v-if="day.reversalDebits" :x="58+index*30" :y="105-barHeight(day.reversalDebits.amount)" width="6" :height="barHeight(day.reversalDebits.amount)" fill="#b45309"><title>{{ day.date }} Cash In Reversal {{ formatRupiah(day.reversalDebits.amount) }}</title></rect>
                             <text v-if="index%5===0 || index===state.data.daily.length-1" :x="45+index*30" y="125" text-anchor="middle" fill="#64748b" font-size="12">{{ day.date.slice(8) }}</text>
                         </g>
                     </svg>
                     <p class="report-meta">Skala visual dibulatkan ke piksel; nilai tepat tersedia di tabel. Transfer internal tidak masuk grafik.</p>
                 </section>
-                <section class="report-panel"><h2>Daily Breakdown</h2><div class="report-table-scroll" role="region" aria-label="Rincian arus kas harian" tabindex="0"><table><caption class="sr-only">Nilai harian otoritatif dalam Rupiah, berdasarkan tanggal posting WIB</caption><thead><tr><th scope="col">Date (WIB)</th><th scope="col">Cash In</th><th scope="col">Cash Out</th><th scope="col">Net Movement</th></tr></thead><tbody><tr v-for="day in state.data.daily" :key="day.date"><th scope="row">{{ dateLabel(day.date) }}</th><td>{{ formatRupiah(day.cashIn.amount) }}</td><td>{{ formatRupiah(day.cashOut.amount) }}</td><td>{{ formatRupiah(day.netExternalMovement) }}</td></tr></tbody></table></div></section>
+                <section class="report-panel"><h2>Daily Breakdown</h2><div class="report-table-scroll" role="region" aria-label="Rincian arus kas harian" tabindex="0"><table><caption class="sr-only">Nilai harian otoritatif dalam Rupiah, berdasarkan tanggal posting WIB</caption><thead><tr><th scope="col">Date (WIB)</th><th scope="col">Gross Cash In</th><th scope="col">Cash In Reversal</th><th scope="col">Net Cash In</th><th scope="col">Cash Out</th><th scope="col">Net Movement</th></tr></thead><tbody><tr v-for="day in state.data.daily" :key="day.date"><th scope="row">{{ dateLabel(day.date) }}</th><td>{{ formatRupiah(day.cashIn.amount) }}</td><td>{{ formatRupiah(day.reversalDebits?.amount??0) }}</td><td>{{ formatRupiah(day.netCashIn??day.cashIn.amount) }}</td><td>{{ formatRupiah(day.cashOut.amount) }}</td><td>{{ formatRupiah(day.netExternalMovement) }}</td></tr></tbody></table></div></section>
                 <p class="report-meta">Net Cash Flow bukan laba akuntansi. Acceptance index dan beban produksi tetap merupakan prasyarat terpisah.</p>
             </template>
         </template>
@@ -55,9 +57,9 @@ import {formatWibDateTime} from '../utils/transaction-history.js';
 const auth=useAuthStore(),router=useRouter(),month=ref(currentWibMonth()),state=reactive(initialCashFlowState());
 const permitted=computed(()=>canReadCashFlow(auth));
 const workspace=createCashFlowWorkspace({auth,router,state});
-const cards=computed(()=>state.data?[{label:'Cash In',metric:state.data.totals.cashIn},{label:'Cash Out',metric:state.data.totals.cashOut},{label:'Net Cash Flow',metric:{amount:state.data.totals.netExternalMovement}},{label:'Book Transfer',metric:state.data.totals.bookTransfer,internal:true}]:[]);
-const maximum=computed(()=>Math.max(0,...(state.data?.daily??[]).flatMap(day=>[day.cashIn.amount,day.cashOut.amount])));
-const externalEmpty=computed(()=>state.data.totals.cashIn.count===0&&state.data.totals.cashOut.count===0);
+const cards=computed(()=>state.data?[{label:'Gross Cash In',metric:state.data.totals.cashIn},{label:'Cash Out',metric:state.data.totals.cashOut},{label:'Net Cash Flow',metric:{amount:state.data.totals.netExternalMovement}},{label:'Book Transfer',metric:state.data.totals.bookTransfer,internal:true}]:[]);
+const maximum=computed(()=>Math.max(0,...(state.data?.daily??[]).flatMap(day=>[day.cashIn.amount,day.cashOut.amount,day.reversalDebits?.amount??0])));
+const externalEmpty=computed(()=>state.data.totals.cashIn.count===0&&state.data.totals.cashOut.count===0&&(state.data.totals.reversalDebits?.count??0)===0);
 const chartScale=computed(()=>cashFlowChartScale(maximum.value));
 const barHeight=amount=>cashFlowBarHeight(amount,chartScale.value.upper);
 const dateLabel=date=>`${date.slice(8)}/${date.slice(5,7)}/${date.slice(0,4)}`;

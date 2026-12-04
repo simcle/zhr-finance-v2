@@ -144,7 +144,7 @@ test('One primary snapshot, one monthly stream, no pagination/filter pushdown or
 test('Retry resets page and totals and pins cutoff; independent reads can see newer current metadata', async () => {
     const f = summaryMemoryRepository({ retry: true }); let now = summaryCutoff.getTime(); f.repo.now = () => new Date(now++);
     const r = await f.repo.readTransactions({ ...summaryQuery, limit: '1' }); assert.equal(r.rows.length, 1); assert.equal(r.totals.totalCashOut, 1000);
-    assert.equal(r.cutoffExclusive, summaryCutoff.toISOString()); assert.equal(f.calls.filter(c => c.name === 'financial_transactions').length, 2);
+    assert.equal(r.cutoffExclusive, summaryCutoff.toISOString()); assert.equal(f.calls.filter(c => c.name === 'financial_transactions' && c.pipeline).length, 2);
     let changed = false;
     const snapshot = summaryMemoryRepository({ afterRead: (_n, fixture) => { if (!changed) { changed = true; fixture.control.revision = 9; } } });
     assert.equal((await snapshot.repo.readTransactions(summaryQuery)).hierarchyRevision, 8);

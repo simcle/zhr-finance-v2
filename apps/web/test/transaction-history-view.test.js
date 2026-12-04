@@ -123,3 +123,12 @@ test('Both posting date controls receive dynamic WIB-today maximum',()=>{
  assert.equal((descriptor.template.content.match(/:max-date="wibToday\(\)"/g)??[]).length,2);
  assert.match(descriptor.scriptSetup.content,/timeZone: 'Asia\/Jakarta'/);
 });
+
+test('History shows read-only Cash In Reversal label and keeps POSTED separate from resolution',async()=>view(async()=>({items:[{...row,type:'CASH_IN_REVERSAL'},{...row,id:'507f1f77bcf86cd799439012',resolutionState:'CORRECTED'}],hasNext:false}),async v=>{
+    assert.match(v.text(),/Cash In Reversal/);assert.match(v.text(),/CORRECTED/);assert.match(v.text(),/POSTED/);
+    assert.doesNotMatch(v.text(),/Confirm Reversal|Confirm Correction/);
+}));
+
+test('History distinguishes a replacement credit from an ordinary Cash In without new requests',async()=>view(async()=>({items:[{...row,correctionTransactionId:'507f1f77bcf86cd799439014',resolutionState:'NONE'}],hasNext:false}),async v=>{
+    assert.match(v.text(),/Replacement Cash In/);assert.equal(v.calls.length,1);assert.match(v.text(),/POSTED/);
+}));

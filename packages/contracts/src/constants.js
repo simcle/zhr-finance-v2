@@ -6,6 +6,11 @@ export const TRANSACTION_TYPE = Object.freeze({
     ALLOCATION_REALLOCATION: 'ALLOCATION_REALLOCATION'
 });
 
+// Read recognition is intentionally separate from the four supported writers.
+export const READ_TRANSACTION_TYPE = Object.freeze({
+    ...TRANSACTION_TYPE, CASH_IN_REVERSAL: 'CASH_IN_REVERSAL'
+});
+
 export const CASH_IN_ORIGIN = Object.freeze({
     AUTO: 'AUTO',
     MANUAL: 'MANUAL'

@@ -290,7 +290,7 @@
                                         class="text-xs font-medium text-slate-700"
                                     >
                                         {{
-                                            transactionTypeLabel(
+                                            transaction.correctionTransactionId ? 'Replacement Cash In' : transactionTypeLabel(
                                                 transaction.type
                                             )
                                         }}
@@ -334,6 +334,7 @@
                                     >
                                         {{ transaction.status }}
                                     </span>
+                                    <span v-if="transaction.resolutionState && transaction.resolutionState !== 'NONE'" class="ml-2 text-xs text-slate-600">{{ transaction.resolutionState }}</span>
                                 </td>
                             </tr>
                         </template>
@@ -389,7 +390,7 @@ import {
 } from 'vue-router';
 
 import {
-    TRANSACTION_TYPE,
+    READ_TRANSACTION_TYPE,
     TRANSACTION_STATUS
 } from '@zhr-finance/contracts';
 
@@ -438,7 +439,7 @@ const typeOptions = [
         value: 'ALL',
         label: 'All Types'
     },
-    ...Object.values(TRANSACTION_TYPE).map(
+    ...Object.values(READ_TRANSACTION_TYPE).map(
         (value) => ({
             value,
             label: transactionTypeLabel(value)

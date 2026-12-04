@@ -1,3 +1,4 @@
+import { validateRevisionLedger } from '../transactions/cash-in-revision-read.js';
 
 import { ObjectId } from 'mongodb';
 
@@ -12,7 +13,9 @@ import {
 import {
     AllocationBalanceValidationError,
     normalizeAllocationBalanceMovement,
-    applyAllocationBalanceMovement
+    applyAllocationBalanceMovement,
+    normalizeAllocationReversalMovement,
+    applyAllocationReversalMovement
 } from './allocation-balance-domain.js';
 
 import {
@@ -49,7 +52,7 @@ function validatePagination(limit, skip) {
     }
 }
 
-function validateAppliedMovement(movement) {
+function validateAppliedMovement(movement, reversal = false) {
     if (
         !movement ||
         typeof movement !== 'object' ||
@@ -65,7 +68,7 @@ function validateAppliedMovement(movement) {
     let expected;
 
     try {
-        const command = normalizeAllocationBalanceMovement({
+        const command = (reversal ? normalizeAllocationReversalMovement : normalizeAllocationBalanceMovement)({
             allocationId: movement.allocationId,
             transactionId: movement.transactionId,
             transactionType: movement.transactionType,
@@ -74,7 +77,7 @@ function validateAppliedMovement(movement) {
             amount: movement.amount
         });
 
-        expected = applyAllocationBalanceMovement({
+        expected = (reversal ? applyAllocationReversalMovement : applyAllocationBalanceMovement)({
             movement: command,
             currentBalance: {
                 allocationId: command.allocationId,
@@ -150,11 +153,15 @@ export class AllocationLedgerRepository {
         );
     }
 
-    async append({ movement, actorId, session }) {
+    async append(input) { return this.#append(input, false); }
+
+    async appendReversal(input) { return this.#append(input, true); }
+
+    async #append({ movement, actorId, session }, reversal) {
         requireAllocationTransactionSession(session);
         requireObjectId(actorId, 'Actor ID');
 
-        const applied = validateAppliedMovement(movement);
+        const applied = validateAppliedMovement(movement, reversal);
 
         // The balance guard must have been updated
         // inside the same MongoDB transaction.
@@ -253,7 +260,18 @@ export class AllocationLedgerRepository {
                 );
             }
 
-            const applied = validateAppliedMovement(entry);
+            let applied;
+            if (entry.transactionType === 'CASH_IN_REVERSAL') {
+                // Read reconciliation only. append() still uses its original
+                // posting validator, which deliberately rejects reversal writes.
+                try {
+                    validateRevisionLedger(entry);
+                    if (entry.direction !== 'OUT') throw new Error('Invalid reversal direction');
+                    applied = entry;
+                } catch { throw new AllocationLedgerConflictError('Invalid reversal ledger balance transition'); }
+            } else {
+                applied = validateAppliedMovement(entry);
+            }
 
             if (
                 applied.sequence !== expectedSequence + 1 ||

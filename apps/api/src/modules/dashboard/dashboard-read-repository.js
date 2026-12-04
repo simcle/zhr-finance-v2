@@ -1,3 +1,5 @@
+import { READ_TRANSACTION_TYPE, cashInReporting } from '@zhr-finance/contracts';
+import { REVISION_FIELDS, revisionReadRows, assertReadRevisionValidated } from '../transactions/cash-in-revision-read.js';
 import { ObjectId } from 'mongodb';
 import { ACCOUNT_STATUS, ACCOUNT_TYPE, TRANSACTION_TYPE, isEnumValue } from '@zhr-finance/contracts';
 import { BalanceGuardRepository } from '../balances/balance-guard-repository.js';
@@ -6,7 +8,7 @@ import { AllocationBalanceGuardRepository } from '../allocations/allocation-bala
 import { deriveAllocationBalanceHierarchy } from '../allocations/allocation-balance-domain.js';
 import { FinancialTransactionReadRepository } from '../transactions/financial-transaction-read-repository.js';
 
-export const DASHBOARD_TYPES = Object.freeze(Object.values(TRANSACTION_TYPE));
+export const DASHBOARD_TYPES = Object.freeze(Object.values(READ_TRANSACTION_TYPE));
 export class DashboardQueryError extends Error {}
 export class DashboardDataError extends Error {}
 const invalid = () => { throw new DashboardDataError('Dashboard financial data is invalid.'); };
@@ -54,27 +56,35 @@ export function buildDashboard({ accounts, physicalGuards, hierarchy, allocation
     }
     const activity = DASHBOARD_TYPES.map(type => ({ type, count: 0, amount: 0 }));
     const seen = new Set(), recent = [];
+    const ordinaryCashIn={amount:0,count:0},replacementCredits={amount:0,count:0};
     for (const t of transactions) {
+        assertReadRevisionValidated(t);
         const key = id(t._id);
         if (seen.has(key) || !text(t.transactionNo) || t.status !== 'POSTED' || !DASHBOARD_TYPES.includes(t.type) || !integer(t.amount) || t.amount === 0 || !(t.postedAt instanceof Date) || !Number.isFinite(t.postedAt.getTime())) invalid();
         seen.add(key);
         if (t.postedAt >= period.periodStart && t.postedAt < period.periodEndExclusive) {
             const row = activity.find(row => row.type === t.type);
             row.count = add(row.count, 1); row.amount = add(row.amount, t.amount);
+            if(t.type==='CASH_IN'){const metric=t.correctionTransactionId?replacementCredits:ordinaryCashIn;
+                metric.amount=add(metric.amount,t.amount);metric.count=add(metric.count,1); }
         }
         recent.push({ id: key, transactionNo: t.transactionNo, type: t.type, status: 'POSTED', amount: t.amount, postedAt: t.postedAt.toISOString() });
     }
     recent.sort((a, b) => b.postedAt.localeCompare(a.postedAt) || b.id.localeCompare(a.id));
-    return { snapshotAt, month: period.month, periodStart: period.periodStart.toISOString(), periodEndExclusive: period.periodEndExclusive.toISOString(), timezone: period.timezone,
+    let cashIn;try{cashIn=cashInReporting({ordinaryCashIn,replacementCredits,
+        reversalDebits:activity.find(row=>row.type==='CASH_IN_REVERSAL')});}catch{invalid();}
+    const net=BigInt(cashIn.netCashIn)-BigInt(activity.find(row=>row.type==='CASH_OUT').amount);
+    if(net < -BigInt(Number.MAX_SAFE_INTEGER)||net>BigInt(Number.MAX_SAFE_INTEGER))invalid();
+    return { ...cashIn,snapshotAt, month: period.month, periodStart: period.periodStart.toISOString(), periodEndExclusive: period.periodEndExclusive.toISOString(), timezone: period.timezone,
         physicalTotal, allocationTotal, physicalAccounts, allocationLeaves, allocationGroups, activity,
-        netExternalMovement: activity.find(row => row.type === TRANSACTION_TYPE.CASH_IN).amount - activity.find(row => row.type === TRANSACTION_TYPE.CASH_OUT).amount,
+        netExternalMovement: Number(net),
         recentTransactions: recent.slice(0, 10) };
 }
 
 export class DashboardReadRepository {
     constructor({ client, databaseName, physical, allocations, allocationBalances, transactions, now = () => new Date() }) {
         if (!client || !databaseName) throw new TypeError('MongoDB client and databaseName are required.');
-        this.client = client; this.now = now;
+        this.client = client; this.now = now; this.database=client.db(databaseName);
         this.physical = physical ?? new BalanceGuardRepository({ client, databaseName });
         this.allocations = allocations ?? new AllocationRepository({ client, databaseName });
         this.allocationBalances = allocationBalances ?? new AllocationBalanceGuardRepository({ client, databaseName });
@@ -90,8 +100,10 @@ export class DashboardReadRepository {
                 const physicalGuards = await this.physical.balances.find({}, options).toArray();
                 const hierarchy = await this.allocations.listHierarchy(options);
                 const allocationGuards = await this.allocationBalances.balances.find({}, options).toArray();
-                const transactions = await this.transactions.transactions.find({ status: 'POSTED' }, { ...options, projection: { _id: 1, transactionNo: 1, type: 1, status: 1, amount: 1, postedAt: 1 } }).toArray();
-                return buildDashboard({ accounts, physicalGuards, hierarchy, allocationGuards, transactions, period, snapshotAt: this.now().toISOString() });
+                const transactions = await this.transactions.transactions.find({ status: 'POSTED' }, { ...options, projection: { _id: 1, ...REVISION_FIELDS } }).toArray();
+                const validated=[];
+                for await(const row of revisionReadRows(transactions,{database:this.database,session}))validated.push(row);
+                return buildDashboard({ accounts, physicalGuards, hierarchy, allocationGuards, transactions:validated, period, snapshotAt: this.now().toISOString() });
             }, { readPreference: 'primary', readConcern: { level: 'snapshot' } });
         } finally { await session.endSession(); }
     }

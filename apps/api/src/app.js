@@ -1,3 +1,4 @@
+import {registerCashInRevisionRoutes} from './modules/transactions/cash-in-revision-routes.js';
 import {registerReportExportRoutes} from './modules/reports/report-export-routes.js';
 
 import Fastify from 'fastify';
@@ -60,6 +61,7 @@ export function createApp({
     bookTransfers,
     financialPostings,
     financialReads,
+    cashInRevisions,
     cashOutTargets,
     allocationBalances,
     physicalBalances,
@@ -86,6 +88,8 @@ export function createApp({
             );
         }
     }
+
+    if(cashInRevisions&&(!auth||typeof auth.authConfig?.allowedOrigin!=='string'||!auth.authConfig.allowedOrigin))throw Error('Cash In revisions require authentication and an exact Origin');
 
     if (financialReads && !auth) {
         throw new Error(
@@ -356,12 +360,15 @@ export function createApp({
         // M02.4E2 — FINANCIAL READ ROUTES
         // ====================================================
 
+        if(cashInRevisions)app.register(registerCashInRevisionRoutes,{service:cashInRevisions,guards,allowedOrigin:authConfig.allowedOrigin});
+
         if (financialReads) {
             app.register(
                 registerFinancialReadRoutes,
                 {
                     prefix: '/api/v1/transactions',
                     transactions: financialReads,
+                    cashInRevisions,
                     guards
                 }
             );

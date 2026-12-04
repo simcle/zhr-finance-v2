@@ -1,8 +1,10 @@
+import { reportSnapshot } from '../reports/report-export-budget.js';
+import { REVISION_FIELDS, loadCashInRevisionContext } from './cash-in-revision-read.js';
 
 import { ObjectId } from 'mongodb';
 
 import {
-    TRANSACTION_TYPE,
+    READ_TRANSACTION_TYPE as TRANSACTION_TYPE,
     TRANSACTION_STATUS,
     isEnumValue
 } from '@zhr-finance/contracts';
@@ -31,6 +33,7 @@ const FILTER_FIELDS = new Set([
 // MongoDB inclusion projection: internal metadata must
 // not leave the read repository.
 const PUBLIC_TRANSACTION_PROJECTION = Object.freeze({
+    ...REVISION_FIELDS,
     _id: 1,
     transactionNo: 1,
     type: 1,
@@ -324,6 +327,7 @@ export class FinancialTransactionReadRepository {
         }
 
         const db = client.db(databaseName);
+        this.database = db; this.client = client;
 
         this.transactions = db.collection(
             'financial_transactions'
@@ -359,11 +363,12 @@ export class FinancialTransactionReadRepository {
         const query =
             buildMongoFilter(normalized);
 
+        return reportSnapshot(this.client, null, async session => {
         const rows = await this.transactions
             .find(
                 query,
                 {
-                    projection:
+                    session, maxTimeMS: 5000, projection:
                         PUBLIC_TRANSACTION_PROJECTION
                 }
             )
@@ -380,8 +385,9 @@ export class FinancialTransactionReadRepository {
             normalized.limit
         );
 
+        const metadata = await loadCashInRevisionContext({database:this.database,session,records:items});
         return {
-            items,
+            items: items.map(row => ({...row,...metadata.get(row._id.toHexString())})),
             pagination: {
                 limit: normalized.limit,
                 skip: normalized.skip,
@@ -391,6 +397,7 @@ export class FinancialTransactionReadRepository {
                     : null
             }
         };
+        });
     }
 
     /**
@@ -403,15 +410,12 @@ export class FinancialTransactionReadRepository {
             'transactionId'
         );
 
-        return this.transactions.findOne(
-            {
-                _id: transactionId
-            },
-            {
-                projection:
-                    PUBLIC_TRANSACTION_PROJECTION
-            }
-        );
+        return reportSnapshot(this.client, null, async session => {
+            const record = await this.transactions.findOne({_id:transactionId}, {session,maxTimeMS:5000,projection:PUBLIC_TRANSACTION_PROJECTION});
+            if (!record) return null;
+            const metadata = await loadCashInRevisionContext({database:this.database,session,records:[record]});
+            return {...record,...metadata.get(record._id.toHexString())};
+        });
     }
 
     /**
@@ -431,36 +435,13 @@ export class FinancialTransactionReadRepository {
             'transactionId'
         );
 
-        const transaction =
-            await this.findById(transactionId);
-
-        if (!transaction) {
-            return null;
-        }
-
-        const [
-            physicalEntries,
-            allocationEntries
-        ] = await Promise.all([
-            this.physicalLedgers
-                .listByTransaction(transactionId),
-
-            this.allocationLedgers
-                .listByTransaction(transactionId)
-        ]);
-
-        return {
-            transactionId,
-
-            physicalLedger:
-                physicalEntries.map(
-                    publicPhysicalLedger
-                ),
-
-            allocationLedger:
-                allocationEntries.map(
-                    publicAllocationLedger
-                )
-        };
+        return reportSnapshot(this.client, null, async session => {
+            const transaction=await this.transactions.findOne({_id:transactionId},{session,maxTimeMS:5000,projection:PUBLIC_TRANSACTION_PROJECTION});
+            if(!transaction)return null;
+            await loadCashInRevisionContext({database:this.database,session,records:[transaction]});
+            const physicalEntries=await this.physicalLedgers.listByTransaction(transactionId,{session});
+            const allocationEntries=await this.allocationLedgers.listByTransaction(transactionId,{session});
+            return {transactionId,physicalLedger:physicalEntries.map(publicPhysicalLedger),allocationLedger:allocationEntries.map(publicAllocationLedger)};
+        });
     }
 }

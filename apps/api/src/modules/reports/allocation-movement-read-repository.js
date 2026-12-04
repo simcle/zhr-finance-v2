@@ -1,3 +1,5 @@
+import { cashInReporting } from '@zhr-finance/contracts';
+import { REVISION_FIELDS, revisionReadRows, revisionReportFields, validateRevisionLedger } from '../transactions/cash-in-revision-read.js';
 import {reportSnapshot,reportWait,boundedRead,exportRows,EXPORT_MAX_ROWS} from './report-export-budget.js';
 import { ObjectId } from 'mongodb';
 import { ALLOCATION_STATUS, TRANSACTION_STATUS } from '@zhr-finance/contracts';
@@ -49,7 +51,7 @@ export function allocationMovementPipeline(allocationId) {
         ],as } });
     return [
         { $match:{ allocationId:selected } },
-        { $lookup:{ from:'financial_transactions', localField:'transactionId', foreignField:'_id', pipeline:[{ $project:{ transactionNo:1,type:1,status:1,postedAt:1,amount:1,allocationId:1,sourceAllocationId:1,destinationAllocationId:1 } }], as:'parent' } },
+        { $lookup:{ from:'financial_transactions', localField:'transactionId', foreignField:'_id', pipeline:[{ $project:{ ...REVISION_FIELDS, transactionNo:1,type:1,status:1,postedAt:1,amount:1,allocationId:1,sourceAllocationId:1,destinationAllocationId:1 } }], as:'parent' } },
         { $lookup:{ from:'allocation_ledgers', localField:'transactionId', foreignField:'transactionId', let:{ type:{ $arrayElemAt:['$parent.type',0] } }, pipeline:[
             { $match:{ $expr:{ $or:[{ $eq:['$allocationId',selected] },{ $eq:['$$type','ALLOCATION_REALLOCATION'] }] } } },
             { $limit:3 }, { $project:fields }
@@ -94,6 +96,9 @@ function validateImmediateParent(leaf,parent) {
 function validateLedger(row, transaction) {
     if (id(row.transactionId) !== id(transaction._id) || row.transactionType !== transaction.type || !uint(row.sequence) || row.sequence === 0) fail();
     try {
+        if(transaction.type==='CASH_IN_REVERSAL'){
+            validateRevisionLedger(row);if(row.direction!=='OUT')fail();return;
+        }
         const movement = normalizeAllocationBalanceMovement(Object.fromEntries(['allocationId','transactionId','transactionType','entryNo','direction','amount'].map(key => [key,row[key]])));
         // Same persisted-transition validation as AllocationLedgerRepository. ACTIVE here
         // models posting-time eligibility, not a restriction on current read eligibility.
@@ -106,7 +111,7 @@ export function classifyAllocationMovement(transaction, allocationId) {
     const transactionId = id(transaction._id);
     if (!text(transaction.transactionNo) || !Object.values(TRANSACTION_STATUS).includes(transaction.status) || !(transaction.postedAt instanceof Date) || !Number.isFinite(transaction.postedAt.getTime()) || !uint(transaction.amount) || transaction.amount === 0 || !Array.isArray(transaction.ledgers)) fail();
     const reallocation = transaction.type === 'ALLOCATION_REALLOCATION';
-    if (!reallocation && !['CASH_IN','CASH_OUT'].includes(transaction.type)) fail();
+    if (!reallocation && !['CASH_IN','CASH_OUT','CASH_IN_REVERSAL'].includes(transaction.type)) fail();
     const selected = transaction.ledgers.filter(row => id(row.allocationId) === allocationId);
     if (selected.length !== 1 || transaction.ledgers.length !== (reallocation ? 2 : 1)) fail();
     const row = selected[0];
@@ -126,15 +131,16 @@ export function classifyAllocationMovement(transaction, allocationId) {
         category = 'cashOut';
     } else {
         if (row.amount > transaction.amount) fail();
-        category = 'cashIn';
+        category = transaction.type==='CASH_IN_REVERSAL'?'reversalDebits':'cashIn';
     }
-    return { category,row:{ transactionId,transactionNo:transaction.transactionNo,type:transaction.type,postedAt:transaction.postedAt.toISOString(),direction:row.direction,amount:row.amount,sequence:row.sequence,balanceBefore:row.balanceBefore,balanceAfter:row.balanceAfter,counterpartyAllocationId } };
+    return { category,row:{ ...revisionReportFields(transaction), transactionId,transactionNo:transaction.transactionNo,type:transaction.type,postedAt:transaction.postedAt.toISOString(),direction:row.direction,amount:row.amount,sequence:row.sequence,balanceBefore:row.balanceBefore,balanceAfter:row.balanceAfter,counterpartyAllocationId } };
 }
 
 export async function buildAllocationMovementReport({allocation,transactions,parsed,cutoff,snapshotAt}) {
     const metadata = validateAllocationMovementLeaf(allocation,parsed.allocationId);
-    const totals = Object.fromEntries(['cashIn','cashOut','reallocationIn','reallocationOut'].map(key => [key,{ amount:0n,count:0n }]));
+    const totals = Object.fromEntries(['cashIn','cashOut','reallocationIn','reallocationOut','reversalDebits'].map(key => [key,{ amount:0n,count:0n }]));
     const rows = []; let previous = null;
+    const ordinaryCashIn={amount:0,count:0},replacementCredits={amount:0,count:0};
     for await (const transaction of transactions) {
         const {category,row} = classifyAllocationMovement(transaction,parsed.allocationId);
         if (previous && (row.postedAt > previous.postedAt || row.postedAt === previous.postedAt && row.transactionId >= previous.transactionId)) fail();
@@ -142,21 +148,24 @@ export async function buildAllocationMovementReport({allocation,transactions,par
         if (transaction.status !== 'POSTED' || transaction.postedAt < parsed.periodStart || transaction.postedAt >= parsed.periodEndExclusive || transaction.postedAt >= cutoff) continue;
         totals[category].amount += BigInt(row.amount); totals[category].count++;
         number(totals[category].amount); number(totals[category].count);
+        if(category==='cashIn'){const metric=transaction.correctionTransactionId?replacementCredits:ordinaryCashIn;
+            metric.amount=number(BigInt(metric.amount)+BigInt(row.amount));metric.count=number(BigInt(metric.count)+1n);}
         if ((!parsed.after || row.postedAt < parsed.after.postedAt || row.postedAt === parsed.after.postedAt && row.transactionId < parsed.after.id) && rows.length <= parsed.limit) rows.push(row);
     }
-    const netExternalAllocation = number(totals.cashIn.amount-totals.cashOut.amount);
-    const netAllocationMovement = number(totals.cashIn.amount+totals.reallocationIn.amount-totals.cashOut.amount-totals.reallocationOut.amount);
+    let cashIn;try{cashIn=cashInReporting({ordinaryCashIn,replacementCredits,reversalDebits:{amount:number(totals.reversalDebits.amount),count:number(totals.reversalDebits.count)}});}catch{fail();}
+    const netExternalAllocation = number(BigInt(cashIn.netCashIn)-totals.cashOut.amount);
+    const netAllocationMovement = number(BigInt(cashIn.netCashIn)+totals.reallocationIn.amount-totals.cashOut.amount-totals.reallocationOut.amount);
     const movementCount = number(Object.values(totals).reduce((sum,row) => sum+row.count,0n));
     const hasMore = rows.length > parsed.limit; if (hasMore) rows.pop(); const last = rows.at(-1);
     return { allocation:metadata,metadataBasis:'current',month:parsed.month,timezone:parsed.timezone,periodStart:parsed.periodStart.toISOString(),periodEndExclusive:parsed.periodEndExclusive.toISOString(),cutoffExclusive:cutoff.toISOString(),snapshotAt,dateBasis:'postedAt',status:'POSTED',
-        totals:{ ...Object.fromEntries(Object.entries(totals).map(([key,row]) => [key,{ amount:number(row.amount),count:number(row.count) }])),netExternalAllocation,netAllocationMovement,movementCount,transactionCount:movementCount },rows,
+        totals:{ ...Object.fromEntries(Object.entries(totals).map(([key,row]) => [key,{ amount:number(row.amount),count:number(row.count) }])),...cashIn,netExternalAllocation,netAllocationMovement,movementCount,transactionCount:movementCount },rows,
         pagination:{ limit:parsed.limit,hasMore,nextCursor:hasMore ? Buffer.from(JSON.stringify({ v:1,allocationId:parsed.allocationId,month:parsed.month,postedAt:last.postedAt,id:last.transactionId })).toString('base64url') : null } };
 }
 
 export class AllocationMovementReadRepository {
     constructor({client,databaseName,now=()=>new Date()}) {
         if (!client || !databaseName) throw new TypeError('MongoDB client and databaseName required.');
-        this.client=client; this.now=now; const db=client.db(databaseName);
+        this.client=client; this.now=now; const db=client.db(databaseName); this.database=db;
         this.allocations=db.collection('allocations'); this.transactions=db.collection('financial_transactions'); this.ledgers=db.collection('allocation_ledgers');
     }
     readForExport(query,context) { return this.read(query,context); }
@@ -206,7 +215,7 @@ export class AllocationMovementReadRepository {
                     yield { ...transaction,ledgers:envelope.ledgers };
                 }
             }
-            try { return await buildAllocationMovementReport({ allocation,transactions:transactions(),parsed,cutoff,snapshotAt:this.now().toISOString() }); }
+            try { return await buildAllocationMovementReport({ allocation,transactions:revisionReadRows(transactions(),{database:this.database,session,context}),parsed,cutoff,snapshotAt:this.now().toISOString() }); }
             finally { await cursor.close(); }
         });
     }

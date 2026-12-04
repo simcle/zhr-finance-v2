@@ -119,6 +119,10 @@ export function summaryMemoryRepository({ fixture = cashOutSummaryFixture(), lim
                 assert.equal(options.session, session); assert.equal(options.maxTimeMS, 5000); assert.ok(options.projection);
                 calls.push({ name, filter, options });
                 if (name === 'allocations') return cursor(state.snapshot.allocations, name);
+                if (name === 'financial_transactions') return cursor(state.snapshot.transactions.filter(row=>filter.$or.some(part=>
+                    Object.entries(part).some(([field,condition])=>condition.$in.some(value=>matches(row[field],value))))),name);
+                if (name === 'allocation_policy_versions') return cursor((state.snapshot.policies??[]).filter(row=>filter._id.$in.some(value=>equal(row._id,value))),name);
+                if (['allocation_ledgers','physical_account_ledgers'].includes(name))return cursor((name==='allocation_ledgers'?state.snapshot.allocationEntries:state.snapshot.physicalEntries).filter(row=>filter.transactionId.$in.some(value=>equal(row.transactionId,value))),name);
                 assert.equal(name, 'physical_accounts'); return cursor(state.snapshot.accounts.filter(a => matches(a._id, filter._id)), name);
             },
             aggregate: (pipeline, options) => {

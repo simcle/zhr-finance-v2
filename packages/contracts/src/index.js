@@ -1,6 +1,7 @@
 
 export {
     TRANSACTION_TYPE,
+    READ_TRANSACTION_TYPE,
     CASH_IN_ORIGIN,
     ACCOUNT_TYPE,
     ACCOUNT_STATUS,
@@ -20,3 +21,5 @@ export {
     assertPositiveRupiah,
     sumRupiah
 } from './money.js';
+
+export { CASH_IN_REPORTING_FIELDS, cashInReporting, validateCashInReporting } from './cash-in-reporting.js';

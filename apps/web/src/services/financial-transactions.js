@@ -1,6 +1,7 @@
+import { readRevisionFields } from './cash-in-read-contract.js';
 
 import {
-    TRANSACTION_TYPE,
+    READ_TRANSACTION_TYPE as TRANSACTION_TYPE,
     TRANSACTION_STATUS,
     isEnumValue
 } from '@zhr-finance/contracts';
@@ -270,6 +271,7 @@ function normalizeTransaction(record) {
                 );
             break;
 
+        case TRANSACTION_TYPE.CASH_IN_REVERSAL:
         case TRANSACTION_TYPE.CASH_IN:
             if (
                 !CASH_IN_ORIGINS.has(record.origin) ||
@@ -322,6 +324,7 @@ function normalizeTransaction(record) {
 
     // Whitelist output: internal metadata and
     // arbitrary response fields are never copied.
+    Object.assign(transaction,readRevisionFields(record));
     return transaction;
 }
 
@@ -349,6 +352,7 @@ function normalizeLedgerEntry(
         !isPositiveInteger(entry.entryNo) ||
         !isPositiveInteger(entry.sequence) ||
         !DIRECTIONS.has(entry.direction) ||
+        entry.transactionType === 'CASH_IN_REVERSAL' && entry.direction !== 'OUT' ||
         !isPositiveRupiah(entry.amount) ||
         !isNonNegativeRupiah(
             entry.balanceBefore
@@ -482,8 +486,14 @@ export async function listFinancialTransactions(
 /**
  * GET /api/v1/transactions/:id
  */
+export function revisionCapability(envelope) {
+    return isRecord(envelope?.capabilities) && isRecord(envelope.capabilities.cashInRevision) &&
+        envelope.capabilities.cashInRevision.available === true;
+}
+
 export async function getFinancialTransaction(
-    transactionId
+    transactionId,
+    { includeCapabilities = false } = {}
 ) {
     const id = requireId(transactionId);
 
@@ -501,7 +511,9 @@ export async function getFinancialTransaction(
         );
     }
 
-    return transaction;
+    return includeCapabilities
+        ? { transaction, revisionAvailable: revisionCapability(data) }
+        : transaction;
 }
 
 /**

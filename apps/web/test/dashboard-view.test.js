@@ -109,3 +109,11 @@ test('MonthPicker selection flows through the existing month watcher exactly onc
  await flush();
  assert.equal(v.calls.full.length, 2);
 }));
+
+test('primary receipt KPI uses negative Net Cash In rather than gross replacement credits',async()=>view({full:month=>{
+    const report=dashboard(month);report.netCashIn=-10000000;report.netExternalMovement=-10000000;
+    report.activity.push({type:'CASH_IN_REVERSAL',amount:100000000,count:1});return report;
+}},async v=>{
+    assert.match(v.text(),/Net Cash In/);assert.ok(v.text().includes(formatRupiah(-10000000)));
+    assert.match(v.text(),/Penyesuaian Cash In/);assert.equal(v.calls.full.length,1);
+}));

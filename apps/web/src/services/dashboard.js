@@ -1,5 +1,6 @@
+import { cashInReportingKeys, readCashInReporting } from './cash-in-read-contract.js';
 import { apiRequest, ApiError } from './api.js';
-const TYPES = ['CASH_IN', 'CASH_OUT', 'BOOK_TRANSFER', 'ALLOCATION_REALLOCATION'];
+const TYPES = ['CASH_IN', 'CASH_OUT', 'BOOK_TRANSFER', 'ALLOCATION_REALLOCATION','CASH_IN_REVERSAL'];
 const invalid = () => { throw new ApiError(502, 'INVALID_RESPONSE', 'Respons Overview tidak valid atau tidak lengkap.'); };
 const id = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -9,7 +10,7 @@ function date(value) { if (typeof value !== 'string' || !Number.isFinite(Date.pa
 function sum(rows, field) { let total = 0; for (const row of rows) { if (!integer(row[field]) || total > Number.MAX_SAFE_INTEGER - row[field]) invalid(); total += row[field]; } return total; }
 export function currentWibMonth(now = new Date()) { return new Date(now.getTime() + 7 * 3600000).toISOString().slice(0, 7); }
 export function parseDashboard(data, month) {
-    exact(data, ['snapshotAt','month','periodStart','periodEndExclusive','timezone','physicalTotal','allocationTotal','physicalAccounts','allocationLeaves','allocationGroups','activity','netExternalMovement','recentTransactions']);
+    exact(data, [...cashInReportingKeys(data),'snapshotAt','month','periodStart','periodEndExclusive','timezone','physicalTotal','allocationTotal','physicalAccounts','allocationLeaves','allocationGroups','activity','netExternalMovement','recentTransactions']);
     date(data.snapshotAt); date(data.periodStart); date(data.periodEndExclusive);
     if (data.month !== month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || +month.slice(0,4)<1000 || +month.slice(0,4)>9998 || data.timezone !== 'Asia/Jakarta') invalid();
     const year=+month.slice(0,4),m=+month.slice(5);
@@ -47,7 +48,11 @@ export function parseDashboard(data, month) {
         if (!TYPES.includes(row.type) || types.has(row.type) || !integer(row.count) || !integer(row.amount) || (row.count===0 && row.amount!==0) || row.amount<row.count) invalid();
         types.add(row.type);
     }
-    if (types.size!==4 || data.netExternalMovement!==data.activity.find(r=>r.type==='CASH_IN').amount-data.activity.find(r=>r.type==='CASH_OUT').amount) invalid();
+    const cashIn=readCashInReporting(data,data.activity.find(r=>r.type==='CASH_IN'));
+    if(![4,5].includes(types.size)||!['CASH_IN','CASH_OUT','BOOK_TRANSFER','ALLOCATION_REALLOCATION'].every(type=>types.has(type))||
+        types.has('CASH_IN_REVERSAL')&&(data.activity.find(r=>r.type==='CASH_IN_REVERSAL').amount!==cashIn.reversalDebits.amount||data.activity.find(r=>r.type==='CASH_IN_REVERSAL').count!==cashIn.reversalDebits.count)||
+        !types.has('CASH_IN_REVERSAL')&&cashIn.reversalDebits.count!==0||!Number.isSafeInteger(data.netExternalMovement)||
+        BigInt(data.netExternalMovement)!==BigInt(cashIn.netCashIn)-BigInt(data.activity.find(r=>r.type==='CASH_OUT').amount))invalid();
     if (data.recentTransactions.length>10) invalid();
     const recent=new Set();let previous;
     for (const row of data.recentTransactions) {

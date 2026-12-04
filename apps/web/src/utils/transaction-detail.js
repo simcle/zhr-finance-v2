@@ -1,6 +1,6 @@
 
 import {
-    TRANSACTION_TYPE
+    READ_TRANSACTION_TYPE as TRANSACTION_TYPE
 } from '@zhr-finance/contracts';
 
 export function transactionReferenceFields(transaction) {
@@ -25,6 +25,7 @@ export function transactionReferenceFields(transaction) {
                 }
             ];
 
+        case TRANSACTION_TYPE.CASH_IN_REVERSAL:
         case TRANSACTION_TYPE.CASH_IN:
             return [
                 {

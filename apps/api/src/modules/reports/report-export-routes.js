@@ -18,7 +18,7 @@ export function exportError(error){
     if(queries.some(type=>error instanceof type))return{status:400,code:'VALIDATION_ERROR'};
     if(missing.some(type=>error instanceof type))return{status:404,code:'NOT_FOUND'};
     if(error instanceof AllocationReportLimitError||error instanceof CashOutSummaryLimitError)return{status:503,code:'EXPORT_TOO_LARGE'};
-    return{status:500,code:corrupt.some(type=>error instanceof type)?'EXPORT_DATA_INVALID':'INTERNAL_ERROR'};
+    return{status:500,code:corrupt.some(type=>error instanceof type)||error?.code==='REVISION_DATA_INVALID'?'EXPORT_DATA_INVALID':'INTERNAL_ERROR'};
 }
 const messages={VALIDATION_ERROR:'Invalid export filters. Select a valid report scope; movement exports require one LEAF or physical account.',NOT_FOUND:'Report target not found.',EXPORT_TOO_LARGE:'Report exceeds the supported export size; no file was produced.',EXPORT_TIMEOUT:'Report export exceeded its preparation time budget.',EXPORT_CANCELLED:'Report export was cancelled.',EXPORT_USER_BUSY:'An export is already active for this user.',EXPORT_CAPACITY_BUSY:'Export capacity is busy. Try again later.'};
 export async function registerReportExportRoutes(app,{reportExports,guards,allowedOrigin}){

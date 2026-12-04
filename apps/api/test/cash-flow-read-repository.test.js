@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Decimal128 } from 'mongodb';
+import { Decimal128, ObjectId } from 'mongodb';
 import { CashFlowReadRepository, CashFlowDataError, CashFlowQueryError, parseCashFlowQuery, cashFlowPipeline, buildCashFlow } from '../src/modules/reports/cash-flow-read-repository.js';
 const decimal = value => Decimal128.fromString(String(value));
 const period = () => parseCashFlowQuery({ month: '2026-11' });
@@ -8,7 +8,7 @@ const cutoff = () => new Date('2026-12-01T00:00:00Z');
 const bucket = (type, amount, count = 1, date = '2026-11-01') => ({ _id: { type, date }, amount: decimal(amount), count: decimal(count), invalid: 0 });
 test('External cash flow excludes both internal movement types; daily sums reconcile', () => {
  const result = buildCashFlow([bucket('CASH_IN',100),bucket('CASH_OUT',30),bucket('BOOK_TRANSFER',50),bucket('ALLOCATION_REALLOCATION',20),bucket('CASH_IN',10,1,'2026-11-02')],period(),cutoff());
- assert.deepEqual(result.totals,{cashIn:{amount:110,count:2},cashOut:{amount:30,count:1},bookTransfer:{amount:50,count:1},allocationReallocation:{amount:20,count:1},netExternalMovement:80,transactionCount:5});
+ assert.deepEqual(result.totals,{cashIn:{amount:110,count:2},cashOut:{amount:30,count:1},bookTransfer:{amount:50,count:1},allocationReallocation:{amount:20,count:1},ordinaryCashIn:{amount:110,count:2},replacementCredits:{amount:0,count:0},grossCashIn:{amount:110,count:2},reversalDebits:{amount:0,count:0},netCashIn:110,netExternalMovement:80,transactionCount:5});
  assert.equal(result.daily.length,30);
  for(const key of ['cashIn','cashOut'])for(const field of ['amount','count'])assert.equal(result.daily.reduce((sum,row)=>sum+row[key][field],0),result.totals[key][field]);
  assert.equal(result.daily.reduce((sum,row)=>sum+row.netExternalMovement,0),80);
@@ -41,7 +41,13 @@ function fixture({retry=false,fail=false}={}) {
  {type:'CASH_IN',amount:999,status:'POSTED',postedAt:new Date('2026-10-31T16:59:59.999Z')},
  {type:'CASH_IN',amount:999,status:'POSTED',postedAt:new Date('2026-11-15T00:00:00Z')}];
  const session={withTransaction:async(cb,options)=>{calls.push(['transaction',options]);const first=await cb();if(retry){records.push({type:'CASH_IN',amount:500,status:'POSTED',postedAt:new Date('2026-11-15T00:00:01Z')});return cb();}return first;},endSession:async()=>calls.push('end')};
- const collection={aggregate:(pipeline,options)=>{calls.push(['aggregate',pipeline,options]);assert.equal(options.session,session);assert.equal(options.maxTimeMS,5000);assert.equal(options.allowDiskUse,false);
+ const collection={find:(query)=>({limit(){return this;},async *[Symbol.asyncIterator](){
+   for(const [index,row] of records.entries()){
+    const _id=new ObjectId((index+1).toString(16).padStart(24,'0'));
+    if(query.$or?!query.$or.some(part=>part._id?.$in.some(value=>value.equals(_id))):!(row.status===query.status&&row.postedAt>=query.postedAt.$gte&&row.postedAt<query.postedAt.$lt))continue;
+    yield {...row,_id};
+   }
+  },async close(){}}),aggregate:(pipeline,options)=>{calls.push(['aggregate',pipeline,options]);assert.equal(options.session,session);assert.equal(options.maxTimeMS,5000);assert.equal(options.allowDiskUse,false);
  return {toArray:async()=>{if(fail)throw Error('database unavailable');const match=pipeline[0].$match;return records.filter(row=>row.status===match.status&&row.postedAt>=match.postedAt.$gte&&row.postedAt<match.postedAt.$lt).map(row=>bucket(row.type,row.amount,1,new Date(row.postedAt.getTime()+7*3600000).toISOString().slice(0,10)));}};}};
  const client={db:()=>({collection:name=>{assert.equal(name,'financial_transactions');return collection;}}),startSession:()=>{calls.push('start');return session;}};
  return {repo:new CashFlowReadRepository({client,databaseName:'fixture',now:()=>times.shift()}),calls};

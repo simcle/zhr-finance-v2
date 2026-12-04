@@ -9,7 +9,7 @@ for(const role of ['ADMIN','FINANCE'])test(`${role} sees backend KPI totals, int
 test('VIEWER receives no reporting read or financial values',()=>view({role:'VIEWER'},async v=>{assert.deepEqual(v.calls,[]);assert.match(v.root.textContent,/ADMIN dan FINANCE/);assert.equal(v.root.querySelector('table'),null);}));
 test('Daily SVG uses complete ordered data with exact-value titles and text table alternative',()=>view({},async v=>{const svg=v.root.querySelector('svg[role="img"]');assert.equal(svg.getAttribute('role'),'img');assert.equal(svg.querySelectorAll('g:not(.chart-y-axis):not(.chart-y-tick)').length,30);assert.equal(svg.querySelectorAll('rect').length,60);assert.match(svg.querySelector('rect title').textContent,/2026-11-01 Cash In Rp100.000/);assert.ok(v.root.querySelector('table caption'));assert.match(v.root.textContent,/Skala visual/);}));
 test('Month picker fetches exactly once, updates period and all returned days',()=>view({},async v=>{v.root.querySelector('[data-month]').click();await v.flush();assert.deepEqual(v.calls,['2026-11','2026-12']);assert.equal(v.root.querySelectorAll('tbody tr').length,31);assert.match(v.root.textContent,/01\/12\/2026/);}));
-test('Valid zero period shows zero KPIs and an explicit empty external chart',()=>view({empty:true},async v=>{assert.match(v.root.textContent,/Tidak ada Cash In atau Cash Out/);assert.equal(v.root.querySelector('svg[role="img"]'),null);assert.equal(v.root.querySelectorAll('tbody tr').length,30);assert.ok(v.root.querySelector('.report-kpis').textContent.includes('Rp0'));}));
+test('Valid zero period shows zero KPIs and an explicit empty external chart',()=>view({empty:true},async v=>{assert.match(v.root.textContent,/Tidak ada Cash In, reversal, atau Cash Out/);assert.equal(v.root.querySelector('svg[role="img"]'),null);assert.equal(v.root.querySelectorAll('tbody tr').length,30);assert.ok(v.root.querySelector('.report-kpis').textContent.includes('Rp0'));}));
 test('Network error never creates zero financial values or a fabricated chart',()=>view({read:async()=>{throw Error('PRIVATE');}},async v=>{assert.match(v.root.querySelector('[role="alert"]').textContent,/gagal dimuat/);assert.equal(v.root.querySelector('table'),null);assert.doesNotMatch(v.root.textContent,/PRIVATE|Rp0/);}));
 test('Initial loading displays status without financial placeholders',async()=>{let resolve;await view({read:()=>new Promise(done=>resolve=done)},async v=>{assert.match(v.root.querySelector('[role="status"]').textContent,/Memuat laporan/);assert.equal(v.root.querySelector('table'),null);resolve(cashFlowFixture());await v.flush();assert.equal(v.root.querySelectorAll('tbody tr').length,30);});});
 test('Role/session change immediately clears loaded financial data',()=>view({},async v=>{v.auth.user.role='VIEWER';await v.flush();assert.equal(v.root.querySelector('table'),null);assert.equal(v.calls.length,1);}));
@@ -28,3 +28,17 @@ test('Negative daily net retains positive inflow/outflow axis and exact negative
  assert.match(v.root.querySelector('tbody tr').textContent,/-Rp100.000/);
  const ticks=[...v.root.querySelectorAll('.chart-y-tick')];assert.equal(ticks[0].querySelector('text title').textContent,'Rp0');assert.equal(ticks.at(-1).querySelector('text title').textContent,'Rp200.000');
 }));
+
+test('negative period Net Cash In and separate reversal remain readable in chart and daily table',async()=>{
+    const {cashInReporting}=await import('@zhr-finance/contracts');
+    const data=cashFlowFixture('2026-11',true),zero={amount:0,count:0};
+    for(const row of data.daily)Object.assign(row,cashInReporting({ordinaryCashIn:zero}));
+    const metrics=cashInReporting({ordinaryCashIn:zero,replacementCredits:{amount:90000000,count:1},reversalDebits:{amount:100000000,count:1}});
+    Object.assign(data.totals,metrics,{cashIn:metrics.grossCashIn,netExternalMovement:-10000000,transactionCount:2});
+    Object.assign(data.daily[0],metrics,{cashIn:metrics.grossCashIn,netExternalMovement:-10000000});
+    await view({read:async()=>data},async v=>{
+        assert.ok(v.root.textContent.includes(formatRupiah(-10000000)));assert.match(v.root.textContent,/Ordinary Cash In/);
+        const reversal=v.root.querySelector('rect[fill="#b45309"] title');assert.ok(reversal);assert.match(reversal.textContent,/Cash In Reversal Rp100.000.000/);
+        assert.ok(v.root.querySelector('tbody tr').textContent.includes(formatRupiah(-10000000)));
+    });
+});

@@ -39,7 +39,7 @@ test('Callback retries reset all totals/budgets and retain the request cutoff', 
     const f = summaryMemoryRepository({ retry: true }); let tick = summaryCutoff.getTime(); f.repo.now = () => new Date(tick++);
     const r = await f.repo.read(summaryQuery); assert.equal(r.totals.totalCashOut, 1000);
     assert.equal(r.cutoffExclusive, summaryCutoff.toISOString());
-    const monthReads = f.calls.filter(c => c.name === 'financial_transactions'); assert.equal(monthReads.length, 2);
+    const monthReads = f.calls.filter(c => c.name === 'financial_transactions' && c.pipeline); assert.equal(monthReads.length, 2);
     assert.equal(monthReads[0].pipeline[0].$match.postedAt.$lt.getTime(), monthReads[1].pipeline[0].$match.postedAt.$lt.getTime());
 });
 test('Intervening metadata/source change does not mix one response; later requests see it', async () => {

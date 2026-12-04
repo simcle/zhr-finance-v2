@@ -5,7 +5,9 @@ import {
     AllocationBalanceValidationError,
     AllocationBalanceConflictError,
     normalizeAllocationBalanceMovement,
-    applyAllocationBalanceMovement
+    applyAllocationBalanceMovement,
+    normalizeAllocationReversalMovement,
+    applyAllocationReversalMovement
 } from './allocation-balance-domain.js';
 
 export function requireAllocationTransactionSession(session) {
@@ -93,11 +95,15 @@ export class AllocationBalanceGuardRepository {
         ).toArray();
     }
 
-    async applyMovement({ movement, session }) {
+    async applyMovement(input) { return this.#apply(input, false); }
+
+    async applyReversalMovement(input) { return this.#apply(input, true); }
+
+    async #apply({ movement, session }, reversal) {
         requireAllocationTransactionSession(session);
 
         const command =
-            normalizeAllocationBalanceMovement(movement);
+            (reversal ? normalizeAllocationReversalMovement : normalizeAllocationBalanceMovement)(movement);
 
         const node = await this.allocations.findOne(
             { _id: command.allocationId },
@@ -112,7 +118,7 @@ export class AllocationBalanceGuardRepository {
         // Domain validates ACTIVE LEAF, Rupiah integer,
         // allowed transaction type, direction, sequence,
         // insufficient balance and overflow.
-        const applied = applyAllocationBalanceMovement({
+        const applied = (reversal ? applyAllocationReversalMovement : applyAllocationBalanceMovement)({
             movement: command,
             currentBalance: existing,
             node

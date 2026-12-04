@@ -1,3 +1,4 @@
+import { cashInReportingKeys, readCashInReporting } from './cash-in-read-contract.js';
 import { apiRequest, ApiError } from './api.js';
 export const canReadCashFlow = auth => auth.isAuthenticated && ['ADMIN', 'FINANCE'].includes(auth.user?.role);
 export async function cashFlowGuard(auth, to) {
@@ -16,12 +17,16 @@ export function parseCashFlowReport(data, month) {
     if(data.month!==month || data.timezone!=='Asia/Jakarta' || data.dateBasis!=='postedAt' || data.status!=='POSTED' || data.periodStart!==new Date(start).toISOString() || data.periodEndExclusive!==new Date(end).toISOString()) invalid();
     if(typeof data.cutoffExclusive!=='string' || !Number.isFinite(Date.parse(data.cutoffExclusive)) || new Date(data.cutoffExclusive).toISOString()!==data.cutoffExclusive) invalid();
     const keys=['cashIn','cashOut','bookTransfer','allocationReallocation'];
-    exact(data.totals,[...keys,'netExternalMovement','transactionCount']); keys.forEach(key=>metric(data.totals[key])); unsigned(data.totals.transactionCount);
-    if(data.totals.netExternalMovement!==data.totals.cashIn.amount-data.totals.cashOut.amount || BigInt(data.totals.transactionCount)!==keys.reduce((sum,key)=>sum+BigInt(data.totals[key].count),0n)) invalid();
+    exact(data.totals,[...keys,...cashInReportingKeys(data.totals),'netExternalMovement','transactionCount']); keys.forEach(key=>metric(data.totals[key])); unsigned(data.totals.transactionCount);
+    const cashIn=readCashInReporting(data.totals,data.totals.cashIn);
+    if(!Number.isSafeInteger(data.totals.netExternalMovement)||BigInt(data.totals.netExternalMovement)!==BigInt(cashIn.netCashIn)-BigInt(data.totals.cashOut.amount)||BigInt(data.totals.transactionCount)!==keys.reduce((sum,key)=>sum+BigInt(data.totals[key].count),BigInt(cashIn.reversalDebits.count))) invalid();
     if(!Array.isArray(data.daily) || data.daily.length!==(end-start)/86400000) invalid();
-    data.daily.forEach((row,index)=>{exact(row,['date','cashIn','cashOut','netExternalMovement']);metric(row.cashIn);metric(row.cashOut);
-        if(row.date!==new Date(start+index*86400000+7*3600000).toISOString().slice(0,10) || row.netExternalMovement!==row.cashIn.amount-row.cashOut.amount) invalid();});
+    data.daily.forEach((row,index)=>{exact(row,['date','cashIn','cashOut',...cashInReportingKeys(row),'netExternalMovement']);metric(row.cashIn);metric(row.cashOut);
+        if(row.date!==new Date(start+index*86400000+7*3600000).toISOString().slice(0,10) || !Number.isSafeInteger(row.netExternalMovement)||BigInt(row.netExternalMovement)!==BigInt(readCashInReporting(row,row.cashIn).netCashIn)-BigInt(row.cashOut.amount)) invalid();});
     for(const key of ['cashIn','cashOut'])for(const field of ['amount','count'])if(data.daily.reduce((sum,row)=>sum+BigInt(row[key][field]),0n)!==BigInt(data.totals[key][field]))invalid();
+    for(const key of ['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'])for(const field of ['amount','count']){
+        if(data.daily.reduce((sum,row)=>sum+BigInt(readCashInReporting(row,row.cashIn)[key][field]),0n)!==BigInt(cashIn[key][field]))invalid();
+    }
     return data;
 }
 export async function readCashFlowReport(month) {

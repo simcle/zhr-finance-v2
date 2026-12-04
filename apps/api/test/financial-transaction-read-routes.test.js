@@ -267,7 +267,8 @@ function makeDependencies() {
 async function withApp(
     run,
     {
-        includeReads = true
+        includeReads = true,
+        cashInRevisions
     } = {}
 ) {
     const dependencies =
@@ -277,6 +278,7 @@ async function withApp(
         checkDatabase: async () => {},
 
         auth: dependencies.auth,
+        cashInRevisions,
 
         financialReads: includeReads
             ? dependencies.transactions
@@ -869,4 +871,60 @@ test('Read routes cannot be configured without authentication', () => {
         }),
         /require authentication/
     );
+});
+
+for(const role of ['ADMIN','FINANCE','VIEWER'])test(`Revision transaction read-only DTO and existing ${role} history permission`,async()=>{
+    const {cashInRevisionFixture}=await import('../test-support/cash-in-revision-fixtures.js');
+    const {validateCashInRevisionGraph}=await import('../src/modules/transactions/cash-in-revision-read.js');
+    const f=cashInRevisionFixture(),metadata=validateCashInRevisionGraph(f.records,f.policies,f.physical,f.allocations);
+    await withApp(async ctx=>{
+        ctx.state.role=role;
+        ctx.transactions.findById=async id=>{const row=f.records.find(row=>row._id.equals(id));return row?{...row,...metadata.get(String(row._id)),requestHash:'PRIVATE',idempotencyKey:'PRIVATE'}:null;};
+        const response=await get(ctx,BASE+'/'+f.reversal._id);
+        assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
+        const row=response.json().transaction;
+        assert.equal(row.type,'CASH_IN_REVERSAL');assert.equal(row.status,'POSTED');
+        assert.equal(row.reversesTransactionId,String(f.original._id));assert.equal(row.replacementTransactionId,String(f.replacement._id));
+        assert.equal(row.reason,'Amount corrected');assert.equal(row.postedBy,String(f.reversal.postedBy));
+        assert.equal(row.historicalPolicy.name,'Original historical policy');assert.ok(!response.body.includes('PRIVATE'));
+        const source=(await get(ctx,BASE+'/'+f.original._id)).json().transaction;
+        assert.equal(source.resolutionState,'CORRECTED');assert.equal(source.status,'POSTED');
+        const anonymous=await get(ctx,BASE+'/'+f.reversal._id,{cookie:false});assert.equal(anonymous.statusCode,401);
+    });
+});
+
+
+for (const scenario of ['ADMIN ready', 'ADMIN disabled', 'ADMIN unready', 'ADMIN failed', 'FINANCE ready', 'VIEWER ready']) {
+    test('Detail capability fails closed: ' + scenario, async () => {
+        let checks = 0;
+        const writer = {enabled: !scenario.includes('disabled'), ready: !scenario.includes('unready'),
+            authorize: async () => { checks++; if (scenario.includes('failed')) throw Error('PRIVATE index configuration'); },
+            preview: async () => { throw Error('must not preview'); }, execute: async () => { throw Error('must not post'); }};
+        await withApp(async ctx => {
+            ctx.state.role = scenario.split(' ')[0];
+            const first = await get(ctx, `${BASE}/${TRANSACTION_ID}`);
+            const second = await get(ctx, `${BASE}/${TRANSACTION_ID}`);
+            assert.equal(first.statusCode, 200);
+            assert.equal(first.json().capabilities.cashInRevision.available, scenario === 'ADMIN ready');
+            assert.deepEqual(first.json().transaction, second.json().transaction);
+            assert.equal(first.json().transaction.id, String(TRANSACTION_ID));
+            assert.equal(first.headers['cache-control'], 'no-store');
+            assert.ok(!first.body.includes('PRIVATE'));
+            assert.equal(checks, ['ADMIN ready', 'ADMIN failed'].includes(scenario) ? 1 : 0);
+            assert.ok(ctx.state.calls.every(call => !String(call).includes('insert')));
+        }, {cashInRevisions: writer});
+    });
+}
+
+test('Capability coalesces concurrent probes, expires its cache and fails closed after readiness loss', async () => {
+    const {cashInRevisionCapability} = await import('../src/modules/transactions/financial-transaction-read-routes.js');
+    let now=0, calls=0, failure=false;
+    const writer={enabled:true,ready:true,authorize:async()=>{calls++;if(failure)throw Error('private');}};
+    const probe=cashInRevisionCapability(writer,()=>now), user={role:'ADMIN',status:'ACTIVE'};
+    assert.deepEqual(await Promise.all([probe(user),probe(user),probe(user)]),[true,true,true]);assert.equal(calls,1);
+    now=4999;assert.equal(await probe(user),true);assert.equal(calls,1);
+    now=5001;failure=true;assert.equal(await probe(user),false);assert.equal(calls,2);
+    writer.ready=false;assert.equal(await probe(user),false);assert.equal(calls,2);
+    now=10002;writer.ready=true;failure=false;assert.equal(await probe(user),true);assert.equal(calls,3);
+    assert.equal(await probe({role:'VIEWER',status:'ACTIVE'}),false);assert.equal(calls,3);
 });

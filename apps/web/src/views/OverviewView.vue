@@ -72,7 +72,7 @@
                     <p class="overview-meta mt-1">Berdasarkan postedAt. Transfer internal tidak dihitung sebagai dana masuk/keluar eksternal.</p>
                     <div class="overview-activity">
                         <div v-for="row in state.data.activity" :key="row.type" class="overview-activity-item">
-                            <span class="overview-tag" :class="['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'overview-external' : ''">{{ ['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'Eksternal' : 'Internal' }}</span>
+                            <span class="overview-tag" :class="['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'overview-external' : ''">{{ row.type==='CASH_IN_REVERSAL' ? 'Penyesuaian Cash In' : ['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'Eksternal' : 'Internal' }}</span>
                             <p class="overview-name mt-2">{{ transactionTypeLabel(row.type) }}</p>
                             <p class="overview-money mt-2">{{ formatRupiah(row.amount) }}</p>
                             <p class="overview-meta mt-1">{{ row.count }} transaksi</p>
@@ -109,7 +109,7 @@ const workspace=createDashboardWorkspace({auth,router,state});
 const cards=computed(()=>state.data?[
     {title:'Total Physical Balance',amount:state.data.physicalTotal,note:'Saldo saat snapshot, seluruh status rekening'},
     {title:'Total Allocation Balance',amount:state.data.allocationTotal,note:'LEAF sekali; GROUP tidak dihitung ulang'},
-    {title:'Cash In',amount:state.data.activity.find(r=>r.type==='CASH_IN').amount,note:`Dana masuk · ${state.data.month} WIB`},
+    {title:'Net Cash In',amount:state.data.netCashIn??state.data.activity.find(r=>r.type==='CASH_IN').amount,note:`Penerimaan setelah reversal · ${state.data.month} WIB`},
     {title:'Cash Out',amount:state.data.activity.find(r=>r.type==='CASH_OUT').amount,note:`Dana keluar · ${state.data.month} WIB`}
 ]:[]);
 // Presentation-only bar; no displayed/posted monetary values derive from this ratio.

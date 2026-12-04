@@ -1,3 +1,5 @@
+import {CashInRevisionService} from './modules/transactions/cash-in-revision-service.js';
+import {revisionWritesEnabled} from './modules/transactions/cash-in-revision-indexes.js';
 import {ReportExportService} from './modules/reports/report-export-service.js';
 
 import { loadConfig } from './config.js';
@@ -57,6 +59,7 @@ import { AllocationSettingsReadRepository } from './modules/allocations/allocati
 
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
+const enableCashInRevisions=revisionWritesEnabled();
 
 const database = createDatabase(config);
 
@@ -118,6 +121,8 @@ const reallocation =
         databaseName: config.mongodbDatabase
     });
 
+const cashInRevisions=enableCashInRevisions?new CashInRevisionService({client:database.client,databaseName:config.mongodbDatabase,enabled:true}):undefined;
+
 const financialPostings = {
     cashIn,
     cashOut,
@@ -177,6 +182,7 @@ const app = createApp({
     bookTransfers,
     financialPostings,
     financialReads,
+    cashInRevisions,
     cashOutTargets,
     allocationBalances,
     physicalBalances,
@@ -249,6 +255,10 @@ try {
     await cashIn.ensureIndexes();
     await cashOut.ensureIndexes();
     await reallocation.ensureIndexes();
+
+    // Never provision revision indexes at startup. Opt-in activation requires
+    // separately reviewed/provisioned indexes and replica-set readiness.
+    await cashInRevisions?.initialize();
 
     // FinancialReads is strictly read-only.
     // Existing transaction and ledger indexes are

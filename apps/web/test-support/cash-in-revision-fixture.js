@@ -1,0 +1,8 @@
+export const ids = {source:'000000000000000000000001', account:'000000000000000000000002', policy:'000000000000000000000003', leaf:'000000000000000000000004', actor:'000000000000000000000005', reversal:'000000000000000000000006', replacement:'000000000000000000000007'};
+export const key = '00000000-0000-4000-8000-000000000001';
+export const user = {id:ids.actor, role:'ADMIN', status:'ACTIVE'};
+export const transaction = {id:ids.source, transactionNo:'CI-SYNTHETIC-ONLY', type:'CASH_IN', status:'POSTED', resolutionState:'NONE', accountId:ids.account, policyId:ids.policy, policyVersion:1, amount:100, origin:'MANUAL', transactionAt:'2026-11-01T03:00:00.000Z', postedAt:'2026-12-01T03:00:00.000Z'};
+export const intent = {sourceId:ids.source, operation:'CORRECT_CASH_IN', reason:'Amount mistyped', correctedAmount:90};
+export const receipt = {operation:intent.operation, originalTransactionId:ids.source, reason:intent.reason, originalAmount:100, correctedAmount:90, netChange:-10, reversalTransactionId:ids.reversal, replacementTransactionId:ids.replacement, postedBy:ids.actor, postedAt:'2026-12-04T03:00:00.000Z', resolutionState:'CORRECTED', replayed:false};
+export const preview = {...receipt, policyId:ids.policy, policyVersion:1, snapshotAt:receipt.postedAt, accountImpact:{accountId:ids.account, balanceBefore:100, replacementCredit:90, reversalDebit:100, balanceAfter:90}, allocationImpacts:[{allocationId:ids.leaf, balanceBefore:100, replacementCredit:90, reversalDebit:100, balanceAfter:90}], canCommit:true};
+export function memoryStorage() {const data=new Map();return {data,getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value),removeItem:key=>data.delete(key)};}

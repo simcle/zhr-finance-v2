@@ -26,7 +26,7 @@
                 <span
                     class="rounded-sm border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-500"
                 >
-                    Read-only
+                    Immutable records
                 </span>
 
                 <button
@@ -40,6 +40,14 @@
                 </button>
             </div>
         </div>
+
+        <CashInRevisionActions
+            :transaction="transaction"
+            :available="revisionAvailable"
+            :account-label="accountLabel(transaction?.accountId)"
+            @committed="refresh"
+            @unavailable="revisionAvailable = false"
+        />
 
         <div
             v-if="loading"
@@ -114,7 +122,7 @@
                         </div>
 
                         <div class="mt-1 text-sm font-medium text-slate-800">
-                            {{ transactionTypeLabel(transaction.type) }}
+                            {{ transaction.correctionTransactionId ? 'Replacement Cash In' : transactionTypeLabel(transaction.type) }}
                         </div>
                     </div>
 
@@ -134,6 +142,7 @@
                             >
                                 {{ transaction.status }}
                             </span>
+                            <span v-if="transaction.resolutionState" class="ml-2 text-xs text-slate-600">{{ transaction.resolutionState }}</span>
                         </div>
                     </div>
 
@@ -179,6 +188,15 @@
                 </div>
             </div>
 
+            <section v-if="relatedLinks.length || transaction.reason" class="detail-references border border-slate-200 bg-white p-5">
+                <h2 class="text-sm font-semibold">Cash In Revision</h2>
+                <p v-if="transaction.reason" class="mt-2 text-sm text-slate-600">{{ transaction.reason }}</p>
+                <p v-if="transaction.postedBy" class="mt-2 text-xs text-slate-500">Actor: {{ transaction.postedBy }}</p>
+                <p v-if="transaction.historicalPolicy" class="mt-2 text-xs text-slate-500">Historical policy: {{ transaction.historicalPolicy.name }} · v{{ transaction.historicalPolicy.version }}</p>
+                <div v-for="link in relatedLinks" :key="link.label" class="mt-2 min-w-0 text-sm">
+                    <span class="text-slate-500">{{ link.label }}: </span><RouterLink :to="{name:'financial-transaction-detail',params:{id:link.id}}" class="break-all text-blue-600 underline">{{ link.id }}</RouterLink>
+                </div>
+            </section>
             <!-- Transaction references -->
             <div class="detail-references rounded-sm border border-slate-200 bg-white">
                 <div class="border-b border-slate-200 px-4 py-3">
@@ -392,6 +410,7 @@
 </template>
 
 <script setup>
+import CashInRevisionActions from '../components/transactions/CashInRevisionActions.vue';
 import {
     computed,
     ref,
@@ -443,6 +462,11 @@ const auth = useAuthStore();
 
 const transaction = ref(null);
 const ledger = ref(null);
+const revisionAvailable = ref(false);
+const relatedLinks = computed(() => [
+    ['reversesTransactionId','Original Cash In'],['replacementTransactionId','Replacement Cash In'],
+    ['correctionTransactionId','Correction operation'],['compensationTransactionId','Compensation operation']
+].filter(([field])=>transaction.value?.[field]).map(([field,label])=>({label,id:transaction.value[field]})));
 const accountMetadata = ref({});
 const isAccountReference = field => ['Physical Account ID', 'Source Account ID', 'Destination Account ID'].includes(field.label);
 const accountLabel = id => accountMetadata.value[id] ? `${accountMetadata.value[id].code} — ${accountMetadata.value[id].name}` : '';
@@ -484,6 +508,10 @@ function refresh() {
 watch(
     [
         () => route.params.id,
+        () => auth.sessionEpoch,
+        () => auth.user?.id,
+        () => auth.user?.role,
+        () => auth.isAuthenticated,
         reloadKey
     ],
     async (_values, _previous, onCleanup) => {
@@ -499,6 +527,8 @@ watch(
         transaction.value = null;
         ledger.value = null;
         accountMetadata.value = {};
+        revisionAvailable.value = false;
+        if (!auth.isAuthenticated) { loading.value = false; return; }
 
         try {
             const transactionId = route.params.id;
@@ -506,7 +536,8 @@ watch(
             const [detail, ledgerResult] =
                 await Promise.all([
                     getFinancialTransaction(
-                        transactionId
+                        transactionId,
+                        { includeCapabilities: true }
                     ),
                     getFinancialTransactionLedger(
                         transactionId
@@ -517,10 +548,13 @@ watch(
                 return;
             }
 
-            const metadata = await resolveAccounts(detail, ledgerResult, () => current);
+            const record = detail?.transaction ?? detail;
+            const available = detail?.revisionAvailable === true;
+            const metadata = await resolveAccounts(record, ledgerResult, () => current);
             if (!current) return;
             accountMetadata.value = metadata;
-            transaction.value = detail;
+            transaction.value = record;
+            revisionAvailable.value = available;
             ledger.value = ledgerResult;
         } catch (error) {
             if (!current) {
@@ -577,7 +611,8 @@ watch(
         }
     },
     {
-        immediate: true
+        immediate: true,
+        flush: 'sync'
     }
 );
 </script>

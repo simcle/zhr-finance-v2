@@ -1,3 +1,4 @@
+import { REVISION_FIELDS, loadCashInRevisionContext } from '../transactions/cash-in-revision-read.js';
 import { BSON, ObjectId } from 'mongodb';
 import { reportSnapshot, reportWait } from './report-export-budget.js';
 import { parseCashOutTransactionsQuery, createCashOutTransactionsPage } from './cash-out-summary-transactions-domain.js';
@@ -16,7 +17,7 @@ const TRANSACTION_FIELDS = { _id: 1, transactionNo: 1, type: 1, status: 1, poste
 const LEDGER_FIELDS = { _id: 1, transactionId: 1, accountId: 1, allocationId: 1, transactionType: 1,
     entryNo: 1, direction: 1, amount: 1, sequence: 1, balanceBefore: 1, balanceAfter: 1 };
 const parentLookup = () => ({ $lookup: { from: 'financial_transactions', localField: 'transactionId', foreignField: '_id',
-    pipeline: [{ $limit: 2 }, { $project: TRANSACTION_FIELDS }], as: 'parents' } });
+    pipeline: [{ $limit: 2 }, { $project: { ...TRANSACTION_FIELDS, ...REVISION_FIELDS } }], as: 'parents' } });
 
 export function cashOutSummaryMonthlyPipeline(parsed, cutoff, cap = CASH_OUT_SUMMARY_LIMITS.monthlyTransactions) {
     return [
@@ -79,7 +80,7 @@ export class CashOutSummaryReadRepository {
     constructor({ client, databaseName, now = () => new Date(), limits }) {
         if (!client || !databaseName) throw new TypeError('MongoDB client and databaseName required.');
         this.client = client; this.now = now; this.limits = readLimits(limits);
-        const db = client.db(databaseName);
+        const db = client.db(databaseName); this.database=db;
         this.control = db.collection('allocation_hierarchy_control');
         this.allocations = db.collection('allocations'); this.accounts = db.collection('physical_accounts');
         this.transactions = db.collection('financial_transactions');
@@ -122,7 +123,7 @@ export class CashOutSummaryReadRepository {
                         if (kind === 'nodes' && ++nodeCount > this.limits.nodes ||
                             kind === 'monthly' && ++monthlyCount > this.limits.monthlyTransactions ||
                             kind === 'history' && ++historyCount > this.limits.historyRows) throw new CashOutSummaryLimitError();
-                        input(row); accept(row);
+                        input(row); await accept(row);
                     }
                 } finally { await cursor.close(); }
             };
@@ -150,11 +151,22 @@ export class CashOutSummaryReadRepository {
             });
             // Global Cash Out identities run even for an empty/subtree report.
             await scan(this.allocationLedgers.aggregate(cashOutSummaryReversePipeline(this.limits.historyRows), aggregateOptions), 'history', row => validateSummaryReverseCashOut(row, tree));
+            const scanHistory=async (cursor,validate)=>{
+                let batch=[];
+                const flush=async()=>{
+                    const parents=new Map();for(const envelope of batch)for(const parent of envelope.parents??[])parents.set(parent._id.toHexString(),parent);
+                    const metadata=await loadCashInRevisionContext({database:this.database,session,context,records:[...parents.values()]});
+                    for(const envelope of batch)validate({...envelope,parents:(envelope.parents??[]).map(parent=>({...parent,...metadata.get(parent._id.toHexString())}))});
+                    batch=[];
+                };
+                await scan(cursor,'history',async row=>{batch.push(row);if(batch.length===100)await flush();});
+                if(batch.length)await flush();
+            };
             if (selection.leafIds.length) {
-                await scan(this.allocationLedgers.aggregate(cashOutSummaryAllocationHistoryPipeline(selection.leafIds, this.limits.historyRows), aggregateOptions), 'history', row => validateSummaryAllocationHistory(row, tree));
+                await scanHistory(this.allocationLedgers.aggregate(cashOutSummaryAllocationHistoryPipeline(selection.leafIds, this.limits.historyRows), aggregateOptions), row => validateSummaryAllocationHistory(row, tree));
             }
             if (accountIds.size) {
-                await scan(this.physicalLedgers.aggregate(cashOutSummaryPhysicalHistoryPipeline([...accountIds], this.limits.historyRows), aggregateOptions), 'history', validateSummaryPhysicalHistory);
+                await scanHistory(this.physicalLedgers.aggregate(cashOutSummaryPhysicalHistoryPipeline([...accountIds], this.limits.historyRows), aggregateOptions), validateSummaryPhysicalHistory);
             }
             const summaryReport = summary.finish(this.now().toISOString());
             const report = page ? page.finish(summaryReport) : summaryReport;

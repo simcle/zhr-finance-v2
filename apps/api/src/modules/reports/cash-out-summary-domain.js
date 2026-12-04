@@ -170,7 +170,7 @@ export function validateSummaryPhysicalHistory(envelope) {
     if (!Array.isArray(envelope.parents) || envelope.parents.length !== 1) summaryInvalid();
     const parent = envelope.parents[0];
     if (summaryId(parent?._id) !== summaryId(envelope.transactionId) || !date(parent.postedAt) ||
-        !['CASH_IN', 'CASH_OUT', 'BOOK_TRANSFER'].includes(parent.type) ||
+        !['CASH_IN', 'CASH_OUT', 'BOOK_TRANSFER', 'CASH_IN_REVERSAL'].includes(parent.type) ||
         ![parent.accountId, parent.sourceAccountId, parent.destinationAccountId].some(v => v instanceof ObjectId && v.toHexString() === owner)) summaryInvalid();
 }
 

@@ -3,7 +3,7 @@ import { ObjectId } from 'mongodb';
 
 import {
     USER_ROLE,
-    TRANSACTION_TYPE,
+    READ_TRANSACTION_TYPE as TRANSACTION_TYPE,
     TRANSACTION_STATUS,
     isEnumValue
 } from '@zhr-finance/contracts';
@@ -366,6 +366,7 @@ export function publicFinancialTransaction(
 
             break;
 
+        case TRANSACTION_TYPE.CASH_IN_REVERSAL:
         case TRANSACTION_TYPE.CASH_IN:
             result.accountId = publicId(
                 record.accountId
@@ -408,9 +409,34 @@ export function publicFinancialTransaction(
             );
     }
 
+    Object.assign(result, publicRevisionFields(record));
+
     // Explicit allowlist:
-    // postedBy, idempotencyKey and requestHash
+    // idempotencyKey and requestHash
     // are intentionally excluded.
+    return result;
+}
+
+export function publicRevisionFields(record) {
+    const result={};
+    if(record.resolutionState!==undefined){
+        if(record.type!==TRANSACTION_TYPE.CASH_IN||record.status!=='POSTED'||!['NONE','REVERSED','CORRECTED'].includes(record.resolutionState))throw new TypeError('Invalid resolution state');
+        result.resolutionState=record.resolutionState;
+    }
+    for(const field of ['reversesTransactionId','replacementTransactionId','correctionTransactionId','compensationTransactionId']){
+        if(record[field]!==undefined)result[field]=publicId(record[field]);
+    }
+    if(record.type===TRANSACTION_TYPE.CASH_IN_REVERSAL){
+        if(record.status!=='POSTED'||!(record.postedBy instanceof ObjectId)||!result.reversesTransactionId||!['REVERSE_CASH_IN','CORRECT_CASH_IN'].includes(record.operation)||
+            (record.operation==='CORRECT_CASH_IN')!==!!result.replacementTransactionId||
+            typeof record.reason!=='string'||record.reason.trim()!==record.reason||!record.reason||record.reason.length>500)throw new TypeError('Invalid reversal');
+        result.operation=record.operation;result.reason=record.reason;
+    }
+    if(Object.keys(result).length&&record.postedBy!==undefined)result.postedBy=publicId(record.postedBy);
+    if(record.historicalPolicy){const policy=record.historicalPolicy;
+        if(!Number.isSafeInteger(policy.version)||policy.version<1||typeof policy.name!=='string'||!policy.name.trim()||publicId(policy.id)!==publicId(record.policyId)||policy.version!==record.policyVersion)throw new TypeError('Invalid historical policy');
+        result.historicalPolicy={id:publicId(policy.id),version:policy.version,name:policy.name};
+    }
     return result;
 }
 
@@ -532,13 +558,35 @@ async function executeRead(
     }
 }
 
+// Informational only: reuse the writer's authoritative authorization/readiness
+// check, coalesced and cached for five seconds to avoid per-detail index discovery.
+export function cashInRevisionCapability(service, now = Date.now) {
+    let expires = 0, available = false, pending = null;
+    return async user => {
+        if (user?.role !== USER_ROLE.ADMIN || user.status !== 'ACTIVE' ||
+            service?.enabled !== true || service.ready !== true ||
+            typeof service.authorize !== 'function') return false;
+        if (now() < expires) return available;
+        if (!pending) pending = Promise.resolve().then(() => service.authorize(user))
+            .then(() => true, () => false).then(value => {
+                available = value;
+                expires = now() + 5000;
+                pending = null;
+                return available;
+            });
+        const result = await pending;
+        return result && service.enabled === true && service.ready === true;
+    };
+}
+
 export async function registerFinancialReadRoutes(
     app,
     options
 ) {
     const {
         transactions,
-        guards
+        guards,
+        cashInRevisions
     } = options ?? {};
 
     if (
@@ -560,6 +608,8 @@ export async function registerFinancialReadRoutes(
             'Authentication and read authorization are required'
         );
     }
+
+    const revisionAvailable = cashInRevisionCapability(cashInRevisions);
 
     const readGuards = [
         guards.requireAuth,
@@ -659,7 +709,10 @@ export async function registerFinancialReadRoutes(
                         transaction:
                             publicFinancialTransaction(
                                 transaction
-                            )
+                            ),
+                        capabilities: {cashInRevision: {
+                            available: await revisionAvailable(request.authUser)
+                        }}
                     });
                 }
             );
