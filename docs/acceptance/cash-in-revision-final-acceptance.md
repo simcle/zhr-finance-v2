@@ -3,8 +3,11 @@
 Recorded: 4 December 2026 (Asia/Jakarta). TR-06 financial evidence below is
 preserved. The developer subsequently confirmed all manual functional and visual
 acceptance scenarios PASS and approved TR-05/TR-06/TR-07 closure, final cleanup,
-commit and push. Production deployment and writer activation remain unapproved;
-no production access was performed.
+commit and push. The owner subsequently reported production deployment and
+functional acceptance completed on 4 December 2026. **TR-08 and
+ZHR-FIN-FEATURE-001 are CLOSED with the documented exceptions below.** The agent
+did not access production; production outcomes are attributed to supplied evidence
+and developer confirmation. Earlier preparation notes remain historical evidence.
 
 ## Decision and baseline
 
@@ -18,9 +21,12 @@ no production access was performed.
 | Manual functional acceptance | PASS — confirmed by developer |
 | Manual visual acceptance | PASS — confirmed by developer; no automated visual evidence claimed |
 | Automated browser connector | Unavailable; no screenshots or automated visual PASS fabricated |
-| Production backup/restore and operational acceptance | NOT EXECUTED; mandatory activation gate |
-| Production performance acceptance | BLOCKED; local results are not certification |
-| TR-05/TR-06/TR-07 closure | APPROVED by developer; final commit/push authorized |
+| TR-08B production backup/restore | SKIPPED — User Approved; not verified and not represented as PASS |
+| Production deployment / writer activation | PASS — owner-supplied production report |
+| TR-08D reader compatibility / TR-08G functional acceptance | PASS — developer confirmation |
+| Production performance acceptance | UNVERIFIED; prior performance acceptance remains unfulfilled |
+| TR-05/TR-06/TR-07 closure | APPROVED by developer; implementation committed and pushed |
+| TR-08 / ZHR-FIN-FEATURE-001 | CLOSED with documented exceptions — owner production closure |
 
 Starting branch was `main`, HEAD
 `a90cb885d9ddb11f46d2cac51a299b214a96fd70`, nothing staged, 50 modified and
@@ -355,10 +361,13 @@ There is no global dark-theme switch/palette in the inspected baseline. New
 controls use existing semantic color tokens. Verify supported theme rendering
 when available; do not claim a dark-mode feature or add one during acceptance.
 
-## Prepared release, backup, activation and rollback procedure
+## Historical prepared release, backup, activation and rollback procedure
 
-Nothing in this section was executed against production. Repository inspection
-does not establish actual VPS service names, paths, process manager, topology,
+This section preserves the pre-deployment plan. Its backup/restore activation
+gate was subsequently waived explicitly by the owner for this release (TR-08B);
+verification was skipped, not passed. Other reported production outcomes are
+recorded in the closure addendum. The agent executed none of these production
+steps. Repository inspection does not establish actual VPS service names, paths, process manager, topology,
 backup tooling or restore readiness; the authorized operator must verify them.
 
 1. **Verify target:** exact release commit/artifact hashes, VPS host identity,
@@ -428,7 +437,7 @@ backup tooling or restore readiness; the authorized operator must verify them.
    committed finances as an application rollback. Disaster restore requires a
    separately authorized complete recovery/reconciliation procedure.
 
-## Final recommendation
+## Pre-deployment recommendation (historical)
 
 Financial and bounded operational evidence is accepted, and manual functional
 and visual acceptance is now PASS by developer confirmation. TR-05/TR-06/TR-07
@@ -546,3 +555,56 @@ Cleanup evidence SHA-256:
 `bc65e3d569caf99b4683fee4021c8474fd0477f4b7670279c1b033ffe3d55573`.
 The final release-preparation document records fresh verification and remaining
 production gates. Earlier stage inventory/test counts remain historical records.
+
+## Production closure — TR-08 and ZHR-FIN-FEATURE-001 CLOSED
+
+On **4 December 2026**, the owner reported production deployment and functional
+acceptance complete and instructed closure with explicit exceptions. Deployed
+implementation: `main` / `68a09df8d0bf26233ee2d11381435721fe14cd86`, production
+working tree reported clean, deployment directory `/srv/zhr-finance`, application
+URL [https://finance.zhrleather.com](https://finance.zhrleather.com).
+
+| Stage | Recorded result | Evidence basis |
+| --- | --- | --- |
+| TR-08A Pre-deployment Verification | PASS | Owner-supplied production report |
+| TR-08B Backup & Restore | **SKIPPED — User Approved** | Explicit owner waiver; no verified restore evidence |
+| TR-08C Reader-compatible Deployment | PASS | Owner-supplied production report |
+| TR-08D Reader Compatibility | PASS | Developer confirmation |
+| TR-08E Index Provisioning | PASS | Owner reports successful provisioning and post-provision readiness check |
+| TR-08F Controlled Writer Activation | PASS | Owner-supplied production report |
+| TR-08G Production Functional Acceptance | PASS | Developer confirmation; no independently verified posting results claimed |
+
+The owner reports `CASH_IN_REVISION_WRITES_ENABLED=true`, database target
+`zhr_finance_v2`, active systemd service, API health OK and database readiness
+ready. Writer activation restart: **4 December 2026, 14:54:32 WIB**; process ID
+**9680**; memory **51.9 MB** after activation. No startup errors were observed in
+logs according to the supplied report. These are point-in-time supplied facts,
+not independently inspected live process/log or load-performance measurements.
+
+All previous synthetic financial integrity evidence remains unchanged. No
+production transaction IDs, amounts, ledger reconciliations, screenshots or
+independent posting proof were supplied or invented for this closure. The
+previous automated browser connector remained unavailable; prior manual visual
+acceptance is attributed to developer confirmation.
+
+Closure exceptions and remaining technical backlog:
+
+- Backup/restore verification explicitly waived by the owner for this release;
+  skipped does not establish a usable backup, restore result or recovery point.
+- Production performance acceptance remains unverified; local timing and the
+  supplied 51.9-MB process memory observation are not production certification.
+- Natural failover and crash durability remain unverified.
+- Correction-chain limit error handling remains backlog: 64 traversal rounds;
+  the tested linear fixture permits 62 corrections, then fails atomically with
+  the existing HTTP 500 `INTERNAL_ERROR` behavior. No new business limit is added.
+- Vite bundle optimization remains backlog; prior build warning **553.05 kB**.
+- Reader-compatible recovery after new transaction types persist remains required;
+  never blindly revert to `a90cb88` or overwrite subsequent legitimate financial
+  transactions using an older backup.
+
+This production-closure change is documentation only. It does not redeploy the
+application, toggle the writer, provision indexes or access production. Production
+remains reported as deployed at implementation commit `68a09df8d0bf26233ee2d11381435721fe14cd86`;
+a later documentation commit does not imply a new production deployment. Detailed
+release/rollback instructions and the matching closure record are preserved in
+`docs/acceptance/cash-in-revision-release-preparation.md`.

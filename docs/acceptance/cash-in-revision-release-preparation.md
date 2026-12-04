@@ -5,8 +5,11 @@ Recorded 4 December 2026 (Asia/Jakarta), updated for final developer acceptance.
 developer confirmed every manual scenario and approved TR-05/TR-06/TR-07 closure,
 cleanup, final verification, commit and push. The automated browser connector
 remained unavailable; no screenshots or automated visual evidence are fabricated.
-Production access, deployment, index provisioning and writer activation remain
-unapproved and were not performed.
+**Production closure update, 4 December 2026: TR-08 and ZHR-FIN-FEATURE-001
+are CLOSED with documented exceptions**, based on the owner-supplied production
+report and developer confirmation. The agent has not accessed production. The
+pre-deployment procedures and evidence below remain historical; the production
+closure addendum records the owner-approved backup/restore waiver and outcomes.
 
 ## Baseline and review decision
 
@@ -371,14 +374,17 @@ the new indexes exist, Stage-1 `--check` may fail: document that and keep writer
 disabled, not a reason to skip prerequisites during Stage 2. Never auto-delete
 duplicate financial data or weaken uniqueness to make provisioning pass.
 
-## Mandatory production backup and restore gate
+## Original production backup and restore gate (owner-waived for this release)
 
-No production target was inspected and no backup/restore command was executed.
-An actual VPS service name, release path, backup utility/version, MongoDB topology,
+At release preparation, no production target was inspected by the agent and no
+backup/restore command was executed. The owner later explicitly waived this gate
+for this release: **TR-08B SKIPPED — User Approved**. The procedure below is
+preserved; it is not evidence of a successful backup or restore. At preparation,
+an actual VPS service name, release path, backup utility/version, MongoDB topology,
 retention, storage target and restart mechanism are not established by repository
 code. Their verified operator values/commands are **required runbook inputs**;
-do not invent `systemctl`, PM2, container or backup flags. This gate remains open
-until version-compatible commands are recorded and their restore is proven.
+do not invent `systemctl`, PM2, container or backup flags. Restore verification
+remains unperformed technical backlog despite the explicit release-specific waiver.
 
 1. Verify authorized host identity, current production commit/clean working tree,
    API instances, runtime user, database name/replica set and whether any R/P
@@ -399,7 +405,7 @@ until version-compatible commands are recorded and their restore is proven.
 5. Retain the actual operator commands, tool versions, backup hash/location,
    isolated target identity and signed-off results before writer activation.
 
-## Two-stage production release procedure — NOT EXECUTED
+## Historical two-stage production release procedure — not executed by the agent
 
 ### Stage 1: reader-compatible build with disabled writer
 
@@ -489,7 +495,7 @@ Detail reconciliation and existing internal receipt lookup where possible. An
 absent receipt during uncertainty is not proof of rollback. No TTL, new recovery
 endpoint, new-key bypass or automated production repair is introduced.
 
-## Release gates, proposal and final status
+## Pre-deployment release gates and commit proposal (historical)
 
 Manual functional/visual acceptance is complete by developer confirmation.
 Remaining production gates: operator-verified target identity/process commands;
@@ -515,7 +521,7 @@ No production MongoDB/VPS access, deployment or writer activation was performed.
 
 ## Complete release inventory and tested hashes
 
-Original approved scope: 5 documentation files, 50 source/operator script files, 28 test/fixture files. The table lists those 83 files; this runbook is file 84. Source/test hashes still match TR-06. The TR-06 acceptance document hash is updated solely for the final manual-acceptance record.
+Historical implementation-release inventory at `68a09df8d0bf26233ee2d11381435721fe14cd86`: 5 documentation files, 50 source/operator script files, 28 test/fixture files. The table lists those 83 files; this runbook is file 84. These hashes describe that implementation release. Later production-closure edits affect only the two acceptance documents and intentionally do not rewrite these historical hashes.
 
 | Kind | File | SHA-256 |
 | --- | --- | --- |
@@ -642,3 +648,84 @@ and remote verification, rather than a self-referential hash in this document,
 record the final release revision. Production performance remains BLOCKED;
 backup/restore acceptance and all production activation/deployment gates above
 remain mandatory.
+
+## TR-08 production closure — ZHR-FIN-FEATURE-001 CLOSED with exceptions
+
+**Closure date: 4 December 2026 (WIB).** The owner reports production deployment
+and functional acceptance completed and explicitly requests TR-08 and the feature
+be marked CLOSED. This record uses supplied evidence and developer confirmation;
+no production VPS, MongoDB, application URL or logs were accessed by the agent
+for this documentation task. No production transaction evidence or screenshots
+are fabricated, and no independently verified financial posting is claimed.
+
+### Reported deployed baseline
+
+- Application: ZHR Finance V2.
+- Branch: `main`; deployed commit `68a09df8d0bf26233ee2d11381435721fe14cd86`.
+- Production working tree: clean (reported).
+- Deployment directory: `/srv/zhr-finance`.
+- Production URL: [https://finance.zhrleather.com](https://finance.zhrleather.com).
+- Database target: `zhr_finance_v2`.
+- Runtime flag: `CASH_IN_REVISION_WRITES_ENABLED=true` (reported production
+  configuration); the application source default remains disabled and is unchanged.
+
+### Reported stage acceptance
+
+| Stage | Status | Qualification |
+| --- | --- | --- |
+| TR-08A Pre-deployment Verification | PASS | Owner-supplied production report |
+| TR-08B Backup & Restore | **SKIPPED — User Approved** | Owner explicitly waived verification; not PASS |
+| TR-08C Reader-compatible Deployment | PASS | Owner-supplied production report |
+| TR-08D Reader Compatibility | PASS | Based on developer confirmation |
+| TR-08E Index Provisioning | PASS | Provisioning and post-provision index readiness check reported successful |
+| TR-08F Controlled Writer Activation | PASS | Owner-supplied production report |
+| TR-08G Production Functional Acceptance | PASS | Based on developer confirmation, not independent posting evidence |
+
+Owner-supplied operational evidence: systemd service active, API health OK,
+database readiness ready; writer activation restart **4 December 2026,
+14:54:32 WIB**, process ID **9680**, memory usage **51.9 MB** after activation.
+The owner reports no startup errors observed in the supplied logs. These are
+point-in-time reported observations, not current independent health checks,
+continuous monitoring, load acceptance or a durability result.
+
+The two required unique partial indexes and all exact readiness specifications
+remain documented above. Their production provisioning/check is recorded PASS
+on supplied evidence; no new provisioning was run as part of this closure.
+Reader deployment, activation and functional acceptance are recorded as completed
+by the owner/developer, not actions performed by this documentation agent.
+
+### Explicit closure exceptions and technical backlog
+
+1. **Backup/restore:** TR-08B was explicitly waived by the owner. Verification was
+   skipped; no backup hash, restore result or independently demonstrated recovery
+   point is claimed. The original recommended procedure remains above for future
+   recovery preparation. The waiver does not remove restore data-loss risks.
+2. **Production performance:** acceptance remains unverified (the earlier
+   performance-acceptance blocker is not reclassified as PASS by feature closure).
+   A 51.9-MB startup process observation is not peak-load or capacity evidence.
+3. **Natural failover/crash durability:** not independently verified.
+4. **Correction-chain error handling:** existing 64-round traversal bound and
+   generic HTTP 500 `INTERNAL_ERROR` behavior remain; tested linear boundary is
+   62 successful corrections then atomic rejection. No new UI/error fix here.
+5. **Vite bundle optimization:** remains backlog; existing build warning 553.05 kB
+   (gzip 152.71 kB). No bundle/dependency change in this closure.
+
+Emergency disable and reader-compatible recovery rules remain in force after R/P
+records exist. Do not blindly revert to `a90cb88`, delete compensations, rewind
+balances/ledgers or restore an older backup over subsequent legitimate financial
+transactions as ordinary rollback. Preserve compatible readers with writer disabled
+or use a reviewed forward fix; disaster restore remains a separate reconciled,
+explicitly authorized recovery operation.
+
+**Final status: TR-08 CLOSED; ZHR-FIN-FEATURE-001 CLOSED, with the exceptions
+above.** Previous automated/unit/integration results and immutable financial
+acceptance evidence are preserved as historical results, not rerun or relabelled
+as production tests. The automated browser connector remained unavailable; prior
+manual functional/visual acceptance and current production acceptance are explicitly
+attributed to the developer/owner.
+
+The current task changes documentation only and requires no additional production
+deployment. Production remains reported at implementation commit
+`68a09df8d0bf26233ee2d11381435721fe14cd86`; committing/pushing this closure record
+does not imply the production checkout has advanced. No source, business logic,
+test, dependency, runtime/database configuration or financial data is changed.
