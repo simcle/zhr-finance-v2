@@ -1,3 +1,4 @@
+import { cashOutReporting } from '@zhr-finance/contracts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Decimal128 } from 'mongodb';
@@ -8,11 +9,11 @@ import { cashOutTransactionsFixture } from '../test-support/cash-out-summary-tra
 
 const token = fields => Buffer.from(JSON.stringify(fields)).toString('base64url');
 const validCursor = { v: 1, month: '2026-11', rootAllocationId: null, accountId: null, postedAt: '2026-11-03T00:00:00.000Z', id: String(oid(102)) };
-const exactRowFields = ['transactionId', 'transactionNo', 'type', 'status', 'postedAt', 'transactionAt', 'amount', 'accountId', 'allocationId'].sort();
+const exactRowFields = ['transactionId', 'transactionNo', 'type', 'status', 'postedAt', 'transactionAt', 'amount', 'accountId', 'allocationId','direction'].sort();
 
 test('Approved detail DTO exactly, persisted amounts and no description/labels/private fields', async () => {
     const f = summaryMemoryRepository(), result = await f.repo.readTransactions(summaryQuery);
-    assert.deepEqual(result.totals, { totalCashOut: 1000, uniqueTransactionCount: 4, allocationEntryCount: 4 });
+    assert.deepEqual(result.totals, { ...cashOutReporting({ordinaryCashOut:{amount:1000,count:4}}),reversalTransactionCount:0,activityTransactionCount:4,totalCashOut: 1000, uniqueTransactionCount: 4, allocationEntryCount: 4 });
     assert.deepEqual(result.rows.map(r => r.transactionId), [104, 103, 102, 101].map(n => String(oid(n))));
     assert.ok(result.rows.every(r => JSON.stringify(Object.keys(r).sort()) === JSON.stringify(exactRowFields)));
     assert.deepEqual(publicCashOutTransactions(result, summaryQuery), result);
@@ -137,7 +138,7 @@ test('One primary snapshot, one monthly stream, no pagination/filter pushdown or
     await f.repo.readTransactions({ ...summaryQuery, limit: '1', accountId: String(oid(21)) });
     assert.equal(JSON.stringify(f.state.fixture), before); assert.equal(f.calls.filter(c => c.pipeline).length, 4);
     const monthly = f.calls.find(c => c.name === 'financial_transactions');
-    assert.equal(monthly.pipeline[2].$limit, 10001); assert.ok(!JSON.stringify(monthly.pipeline).includes('description'));
+    assert.equal(monthly.pipeline[2].$limit, 10001); assert.equal(monthly.pipeline[3].$project.description,1); assert.ok((await f.repo.readTransactions(summaryQuery)).rows.every(row=>!Object.hasOwn(row,'description')));
     assert.deepEqual(Object.keys(monthly.pipeline[0].$match).sort(), ['postedAt', 'status', 'type']);
     assert.equal(f.state.sessions, 0); assert.ok(f.cursors.every(c => c.closed));
 });

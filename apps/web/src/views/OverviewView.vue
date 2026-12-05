@@ -72,12 +72,13 @@
                     <p class="overview-meta mt-1">Berdasarkan postedAt. Transfer internal tidak dihitung sebagai dana masuk/keluar eksternal.</p>
                     <div class="overview-activity">
                         <div v-for="row in state.data.activity" :key="row.type" class="overview-activity-item">
-                            <span class="overview-tag" :class="['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'overview-external' : ''">{{ row.type==='CASH_IN_REVERSAL' ? 'Penyesuaian Cash In' : ['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'Eksternal' : 'Internal' }}</span>
+                            <span class="overview-tag" :class="['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'overview-external' : ''">{{ row.type==='CASH_OUT_REVERSAL' ? 'Penyesuaian Cash Out (IN)' : row.type==='CASH_IN_REVERSAL' ? 'Penyesuaian Cash In' : ['CASH_IN', 'CASH_OUT'].includes(row.type) ? 'Eksternal' : 'Internal' }}</span>
                             <p class="overview-name mt-2">{{ transactionTypeLabel(row.type) }}</p>
                             <p class="overview-money mt-2">{{ formatRupiah(row.amount) }}</p>
                             <p class="overview-meta mt-1">{{ row.count }} transaksi</p>
                         </div>
                     </div>
+                    <p v-if="state.data.grossCashOut" class="text-xs text-slate-500">Gross Cash Out {{ formatRupiah(state.data.grossCashOut.amount) }} · Replacement Debits {{ formatRupiah(state.data.replacementDebits.amount) }} · Reversal Credits {{ formatRupiah(state.data.reversalCredits.amount) }}</p>
                     <div class="overview-net"><span>Net external movement (Cash In − Cash Out)</span><strong class="overview-money">{{ formatRupiah(state.data.netExternalMovement) }}</strong></div>
                 </section>
             </template>
@@ -87,7 +88,7 @@
                 <p v-if="!state.recent.length" class="overview-empty overview-panel">Belum ada transaksi POSTED.</p>
                 <div v-else class="overview-table-scroll" role="region" aria-label="Transaksi terbaru" tabindex="0">
                     <table class="overview-table"><thead><tr><th scope="col">Posted (WIB)</th><th scope="col">Transaksi</th><th scope="col">Jenis</th><th scope="col" class="text-right">Amount</th></tr></thead>
-                        <tbody><tr v-for="transaction in state.recent" :key="transaction.id"><td>{{ formatWibDateTime(transaction.postedAt) }}</td><td><RouterLink :to="{name:'financial-transaction-detail',params:{id:transaction.id}}" class="overview-link overview-transaction-id">{{ transaction.transactionNo }}</RouterLink><span class="overview-posted">POSTED</span></td><td>{{ transactionTypeLabel(transaction.type) }}</td><td class="overview-money text-right">{{ formatRupiah(transaction.amount) }}</td></tr></tbody>
+                        <tbody><tr v-for="transaction in state.recent" :key="transaction.id"><td>{{ formatWibDateTime(transaction.postedAt) }}</td><td><RouterLink :to="{name:'financial-transaction-detail',params:{id:transaction.id}}" class="overview-link overview-transaction-id">{{ transaction.transactionNo }}</RouterLink><span class="overview-posted">POSTED</span></td><td>{{ transaction.correctionTransactionId ? (transaction.type==='CASH_OUT'?'Replacement Cash Out':'Replacement Cash In') : transactionTypeLabel(transaction.type) }}</td><td class="overview-money text-right">{{ formatRupiah(transaction.amount) }}</td></tr></tbody>
                     </table>
                 </div>
             </section>
@@ -110,7 +111,7 @@ const cards=computed(()=>state.data?[
     {title:'Total Physical Balance',amount:state.data.physicalTotal,note:'Saldo saat snapshot, seluruh status rekening'},
     {title:'Total Allocation Balance',amount:state.data.allocationTotal,note:'LEAF sekali; GROUP tidak dihitung ulang'},
     {title:'Net Cash In',amount:state.data.netCashIn??state.data.activity.find(r=>r.type==='CASH_IN').amount,note:`Penerimaan setelah reversal · ${state.data.month} WIB`},
-    {title:'Cash Out',amount:state.data.activity.find(r=>r.type==='CASH_OUT').amount,note:`Dana keluar · ${state.data.month} WIB`}
+    {title:'Net Cash Out',amount:state.data.netCashOut??state.data.activity.find(r=>r.type==='CASH_OUT').amount,note:`Dana keluar setelah reversal · ${state.data.month} WIB`}
 ]:[]);
 // Presentation-only bar; no displayed/posted monetary values derive from this ratio.
 const barWidth=(amount,total)=>total===0?'0%':`${Number(BigInt(amount)*10000n/BigInt(total))/100}%`;

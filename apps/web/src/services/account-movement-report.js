@@ -1,4 +1,4 @@
-import { cashInReportingKeys, readCashInReporting, revisionReadKeys, readRevisionFields } from './cash-in-read-contract.js';
+import { cashOutReportingKeys, readCashOutReporting, cashInReportingKeys, readCashInReporting, revisionReadKeys, readRevisionFields } from './transaction-read-contract.js';
 import {apiRequest,ApiError} from './api.js';
 import {listPhysicalAccounts} from './accounts.js';
 export const canReadAccountMovements=auth=>auth.isAuthenticated&&['ADMIN','FINANCE'].includes(auth.user?.role);
@@ -14,19 +14,19 @@ export function parseAccountMovementReport(r,q){
  if(r.account.accountId!==q.accountId||!id(r.account.accountId)||typeof r.account.code!=='string'||!r.account.code.trim()||typeof r.account.name!=='string'||!r.account.name.trim()||!['BANK','CASH','MARKETPLACE'].includes(r.account.type)||!['ACTIVE','INACTIVE'].includes(r.account.status)||r.metadataBasis!=='current'||r.month!==q.month||r.timezone!=='Asia/Jakarta'||r.dateBasis!=='postedAt'||r.status!=='POSTED')invalid();
  const y=+q.month.slice(0,4),m=+q.month.slice(5),start=new Date(Date.UTC(y,m-1,1)-7*3600000).toISOString(),end=new Date(Date.UTC(y,m,1)-7*3600000).toISOString();
  if(r.periodStart!==start||r.periodEndExclusive!==end||!date(r.cutoffExclusive)||!date(r.snapshotAt))invalid();
- const metrics=['externalCashIn','externalCashOut','transferIn','transferOut'];exact(r.totals,[...metrics,...cashInReportingKeys(r.totals),'netExternalMovement','netAccountMovement','transactionCount']);
+ const metrics=['externalCashIn','externalCashOut','transferIn','transferOut'];exact(r.totals,[...metrics,...cashInReportingKeys(r.totals),...cashOutReportingKeys(r.totals),'netExternalMovement','netAccountMovement','transactionCount']);
  for(const key of metrics){exact(r.totals[key],['amount','count']);uint(r.totals[key].amount);uint(r.totals[key].count);}
  for(const key of ['netExternalMovement','netAccountMovement'])if(!Number.isSafeInteger(r.totals[key]))invalid();uint(r.totals.transactionCount);
  // Validate consistency only; all displayed metrics remain authoritative API fields.
  const amount=k=>BigInt(r.totals[k].amount);
- const cashIn=readCashInReporting(r.totals,r.totals.externalCashIn);
- if(BigInt(r.totals.netExternalMovement)!==BigInt(cashIn.netCashIn)-amount('externalCashOut')||BigInt(r.totals.netAccountMovement)!==BigInt(cashIn.netCashIn)+amount('transferIn')-amount('externalCashOut')-amount('transferOut')||BigInt(r.totals.transactionCount)!==metrics.reduce((s,k)=>s+BigInt(r.totals[k].count),BigInt(cashIn.reversalDebits.count)))invalid();
+ const cashIn=readCashInReporting(r.totals,r.totals.externalCashIn),cashOut=readCashOutReporting(r.totals,r.totals.externalCashOut);
+ if(BigInt(r.totals.netExternalMovement)!==BigInt(cashIn.netCashIn)-BigInt(cashOut.netCashOut)||BigInt(r.totals.netAccountMovement)!==BigInt(cashIn.netCashIn)+amount('transferIn')-BigInt(cashOut.netCashOut)-amount('transferOut')||BigInt(r.totals.transactionCount)!==metrics.reduce((s,k)=>s+BigInt(r.totals[k].count),BigInt(cashIn.reversalDebits.count)+BigInt(cashOut.reversalCredits.count)))invalid();
  exact(r.pagination,['limit','hasMore','nextCursor']);const p=r.pagination;
  if(p.limit!==(q.limit??50)||p.limit<1||p.limit>100||typeof p.hasMore!=='boolean'||(p.hasMore?typeof p.nextCursor!=='string'||!/^[A-Za-z0-9_-]{1,1024}$/.test(p.nextCursor):p.nextCursor!==null)||!Array.isArray(r.rows)||r.rows.length>p.limit||r.rows.length>r.totals.transactionCount||(p.hasMore&&r.rows.length!==p.limit))invalid();
  let previous;const seen=new Set();
  for(const row of r.rows){readRevisionFields(row);exact(row,[...revisionReadKeys.filter(key=>Object.hasOwn(row,key)),'transactionId','transactionNo','type','postedAt','direction','amount','sequence','balanceBefore','balanceAfter','counterpartyAccountId']);
-  if(!id(row.transactionId)||seen.has(row.transactionId)||typeof row.transactionNo!=='string'||!row.transactionNo.trim()||!['CASH_IN','CASH_OUT','BOOK_TRANSFER','CASH_IN_REVERSAL'].includes(row.type)||!['IN','OUT'].includes(row.direction)||!date(row.postedAt)||row.postedAt<start||row.postedAt>=end||row.postedAt>=r.cutoffExclusive)invalid();
-  for(const k of ['amount','sequence','balanceBefore','balanceAfter'])uint(row[k]);if(row.amount===0||row.sequence===0||row.type==='CASH_IN'&&row.direction!=='IN'||['CASH_OUT','CASH_IN_REVERSAL'].includes(row.type)&&row.direction!=='OUT'||(row.type==='BOOK_TRANSFER'? !id(row.counterpartyAccountId)||row.counterpartyAccountId===q.accountId:row.counterpartyAccountId!==null))invalid();
+  if(!id(row.transactionId)||seen.has(row.transactionId)||typeof row.transactionNo!=='string'||!row.transactionNo.trim()||!['CASH_IN','CASH_OUT','BOOK_TRANSFER','CASH_IN_REVERSAL','CASH_OUT_REVERSAL'].includes(row.type)||!['IN','OUT'].includes(row.direction)||!date(row.postedAt)||row.postedAt<start||row.postedAt>=end||row.postedAt>=r.cutoffExclusive)invalid();
+  for(const k of ['amount','sequence','balanceBefore','balanceAfter'])uint(row[k]);if(row.amount===0||row.sequence===0||['CASH_IN','CASH_OUT_REVERSAL'].includes(row.type)&&row.direction!=='IN'||['CASH_OUT','CASH_IN_REVERSAL'].includes(row.type)&&row.direction!=='OUT'||(row.type==='BOOK_TRANSFER'? !id(row.counterpartyAccountId)||row.counterpartyAccountId===q.accountId:row.counterpartyAccountId!==null))invalid();
   if(BigInt(row.balanceBefore)+(row.direction==='IN'?1n:-1n)*BigInt(row.amount)!==BigInt(row.balanceAfter))invalid();
   if(previous&&(row.postedAt>previous.postedAt||row.postedAt===previous.postedAt&&row.transactionId>=previous.transactionId))invalid();seen.add(row.transactionId);previous=row;
  }

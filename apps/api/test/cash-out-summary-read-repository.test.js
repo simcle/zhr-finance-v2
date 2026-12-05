@@ -1,3 +1,4 @@
+import { cashOutReporting } from '@zhr-finance/contracts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,7 +10,7 @@ import { cashOutSummaryFixture, summaryExpenseFixture, summaryMemoryRepository, 
 
 test('One primary snapshot covers all reads; no policy/guard/financial mutation interfaces', async () => {
     const f = summaryMemoryRepository(), before = JSON.stringify(f.state.fixture), r = await f.repo.read(summaryQuery);
-    assert.deepEqual(r.totals, { totalCashOut: 1000, uniqueTransactionCount: 4, allocationEntryCount: 4 });
+    assert.deepEqual(r.totals, { ...cashOutReporting({ordinaryCashOut:{amount:1000,count:4}}),reversalTransactionCount:0,activityTransactionCount:4,totalCashOut: 1000, uniqueTransactionCount: 4, allocationEntryCount: 4 });
     assert.equal(JSON.stringify(f.state.fixture), before); assert.equal(f.state.sessions, 0); assert.ok(f.cursors.every(c => c.closed));
     assert.deepEqual([...new Set(f.calls.map(c => c.name).filter(Boolean))].sort(), ['allocation_hierarchy_control', 'allocations', 'financial_transactions', 'allocation_ledgers', 'physical_account_ledgers'].sort());
     assert.equal(f.calls.filter(c => c.pipeline).length, 4); // Batched, independent of number of LEAFs.
@@ -33,7 +34,7 @@ test('History pipelines retain outside-month records and global orphan witnesses
     const pipeline = cashOutSummaryAllocationHistoryPipeline([String(oid(3))]);
     assert.deepEqual(Object.keys(pipeline[0].$match), ['allocationId']);
     assert.ok(!JSON.stringify(pipeline).includes('2026-11'));
-    assert.deepEqual(cashOutSummaryReversePipeline()[0], { $match: { transactionType: 'CASH_OUT' } });
+    assert.deepEqual(cashOutSummaryReversePipeline()[0], { $match: { transactionType: {$in:['CASH_OUT','CASH_OUT_REVERSAL']} } });
 });
 test('Callback retries reset all totals/budgets and retain the request cutoff', async () => {
     const f = summaryMemoryRepository({ retry: true }); let tick = summaryCutoff.getTime(); f.repo.now = () => new Date(tick++);

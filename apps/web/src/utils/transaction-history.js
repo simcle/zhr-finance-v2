@@ -24,6 +24,7 @@ const TYPE_LABELS = Object.freeze({
     [TRANSACTION_TYPE.CASH_IN]: 'Cash In',
     [TRANSACTION_TYPE.CASH_IN_REVERSAL]: 'Cash In Reversal',
     [TRANSACTION_TYPE.CASH_OUT]: 'Cash Out',
+    [TRANSACTION_TYPE.CASH_OUT_REVERSAL]: 'Cash Out Reversal',
     [TRANSACTION_TYPE.BOOK_TRANSFER]: 'Book Transfer',
     [TRANSACTION_TYPE.ALLOCATION_REALLOCATION]:
         'Allocation Reallocation'

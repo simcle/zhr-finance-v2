@@ -1,3 +1,6 @@
+import { revisionReportFields } from '../transactions/transaction-revision-read.js';
+import { publicMovementRevisionFields } from './transaction-reporting-read.js';
+import { publicCashOutSummaryMetrics, CASH_OUT_SUMMARY_REVISION_FIELDS } from './cash-out-reporting-read.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
     CASH_OUT_SUMMARY_LIMITS, CashOutSummaryQueryError, CashOutSummaryLimitError,
@@ -59,7 +62,7 @@ export function createCashOutTransactionsPage(parsed, selection) {
     return {
         add(transaction, validated) {
             if (!leaves.has(validated.allocationId) || parsed.accountId !== null && parsed.accountId !== validated.accountId) return;
-            const row = { transactionId: validated.transactionId, transactionNo: transaction.transactionNo, type: 'CASH_OUT', status: 'POSTED',
+            const row = { transactionId: validated.transactionId, transactionNo: transaction.transactionNo, ...revisionReportFields(transaction),direction:transaction.type==='CASH_OUT_REVERSAL'?'IN':'OUT',type:transaction.type,status:'POSTED',
                 postedAt: transaction.postedAt.toISOString(), transactionAt: transaction.transactionAt.toISOString(),
                 amount: validated.amount, accountId: validated.accountId, allocationId: validated.allocationId };
             if (rows.length <= parsed.limit && afterCursor(row, parsed.after)) rows.push(row);
@@ -87,30 +90,31 @@ export function publicCashOutTransactions(report, query) {
             report.hierarchyBasis !== 'current' || !summaryUint(report.hierarchyRevision)) summaryInvalid();
         exact(report.appliedFilters, ['rootAllocationId', 'accountId']);
         if (!isDeepStrictEqual(report.appliedFilters, { rootAllocationId: parsed.rootAllocationId, accountId: parsed.accountId })) summaryInvalid();
-        exact(report.totals, METRICS);
-        const totals = Object.fromEntries(METRICS.map(key => [key, report.totals[key]]));
+        exact(report.totals,[...METRICS,...CASH_OUT_SUMMARY_REVISION_FIELDS.filter(key=>Object.hasOwn(report.totals,key))]);
+        const totals = {...Object.fromEntries(METRICS.map(key => [key, report.totals[key]])),...publicCashOutSummaryMetrics(report.totals)};
         if (METRICS.some(key => !summaryUint(totals[key])) || totals.uniqueTransactionCount !== totals.allocationEntryCount ||
             (totals.totalCashOut === 0) !== (totals.uniqueTransactionCount === 0) || totals.uniqueTransactionCount > totals.totalCashOut) summaryInvalid();
         exact(report.pagination, ['limit', 'hasMore', 'nextCursor']);
         if (report.pagination.limit !== parsed.limit || typeof report.pagination.hasMore !== 'boolean' || !Array.isArray(report.rows) ||
-            report.rows.length > parsed.limit || report.rows.length > totals.uniqueTransactionCount) summaryInvalid();
+            report.rows.length > parsed.limit || report.rows.length > totals.activityTransactionCount) summaryInvalid();
         let previous = null, pageAmount = 0n;
         const seen = new Set();
         const rows = report.rows.map(row => {
-            exact(row, ROW);
+            exact(row,[...ROW,...['direction','category','resolutionState','reversesTransactionId','replacementTransactionId','correctionTransactionId','compensationTransactionId','operation','reason'].filter(key=>Object.hasOwn(row,key))]);
             if (!isId(row.transactionId) || seen.has(row.transactionId) || !isId(row.accountId) || !isId(row.allocationId) ||
-                typeof row.transactionNo !== 'string' || !row.transactionNo.trim() || row.type !== 'CASH_OUT' || row.status !== 'POSTED' ||
+                typeof row.transactionNo !== 'string' || !row.transactionNo.trim() || !['CASH_OUT','CASH_OUT_REVERSAL'].includes(row.type) || row.status !== 'POSTED' ||
                 !isTimestamp(row.postedAt) || !isTimestamp(row.transactionAt) || !summaryUint(row.amount) || row.amount === 0 ||
                 row.postedAt < report.periodStart || row.postedAt >= report.periodEndExclusive || row.postedAt >= report.cutoffExclusive ||
                 parsed.accountId !== null && row.accountId !== parsed.accountId || !afterCursor(row, parsed.after) ||
                 previous && !afterCursor(row, { postedAt: previous.postedAt, id: previous.transactionId })) summaryInvalid();
-            seen.add(row.transactionId); previous = row; pageAmount += BigInt(row.amount);
-            return Object.fromEntries(ROW.map(key => [key, row[key]]));
+            seen.add(row.transactionId); previous = row; pageAmount += (row.type==='CASH_OUT_REVERSAL'?-1n:1n)*BigInt(row.amount);
+            if(row.direction!==undefined&&row.direction!==(row.type==='CASH_OUT_REVERSAL'?'IN':'OUT'))summaryInvalid();
+            return {...Object.fromEntries(ROW.map(key => [key,row[key]])),...(row.direction!==undefined?{direction:row.direction}:{}),...publicMovementRevisionFields(row)};
         });
         const { hasMore } = report.pagination;
-        if (pageAmount > BigInt(totals.totalCashOut) || hasMore && (rows.length !== parsed.limit || totals.uniqueTransactionCount <= rows.length)) summaryInvalid();
-        if (!parsed.after && (rows.length !== Math.min(parsed.limit, totals.uniqueTransactionCount) || hasMore !== (totals.uniqueTransactionCount > parsed.limit) ||
-            !hasMore && pageAmount !== BigInt(totals.totalCashOut))) summaryInvalid();
+        if (pageAmount > BigInt(totals.grossCashOut.amount)||pageAmount < -BigInt(totals.reversalCredits.amount) || hasMore && (rows.length !== parsed.limit || totals.activityTransactionCount <= rows.length)) summaryInvalid();
+        if (!parsed.after && (rows.length !== Math.min(parsed.limit, totals.activityTransactionCount) || hasMore !== (totals.activityTransactionCount > parsed.limit) ||
+            !hasMore && pageAmount !== BigInt(totals.netCashOut))) summaryInvalid();
         const nextCursor = hasMore ? cashOutTransactionsCursor(parsed, rows.at(-1)) : null;
         if (report.pagination.nextCursor !== nextCursor) summaryInvalid();
         const result = { ...Object.fromEntries(TOP.filter(key => !['rows', 'pagination'].includes(key)).map(key => [key, report[key]])),

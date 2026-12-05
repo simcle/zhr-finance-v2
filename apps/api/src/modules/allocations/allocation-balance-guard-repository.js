@@ -7,7 +7,9 @@ import {
     normalizeAllocationBalanceMovement,
     applyAllocationBalanceMovement,
     normalizeAllocationReversalMovement,
-    applyAllocationReversalMovement
+    applyAllocationReversalMovement,
+    normalizeAllocationCashOutReversalMovement,
+    applyAllocationCashOutReversalMovement
 } from './allocation-balance-domain.js';
 
 export function requireAllocationTransactionSession(session) {
@@ -99,11 +101,13 @@ export class AllocationBalanceGuardRepository {
 
     async applyReversalMovement(input) { return this.#apply(input, true); }
 
+    async applyCashOutReversalMovement(input) { return this.#apply(input, 'cashOut'); }
+
     async #apply({ movement, session }, reversal) {
         requireAllocationTransactionSession(session);
 
         const command =
-            (reversal ? normalizeAllocationReversalMovement : normalizeAllocationBalanceMovement)(movement);
+            (reversal === 'cashOut' ? normalizeAllocationCashOutReversalMovement : reversal ? normalizeAllocationReversalMovement : normalizeAllocationBalanceMovement)(movement);
 
         const node = await this.allocations.findOne(
             { _id: command.allocationId },
@@ -118,7 +122,7 @@ export class AllocationBalanceGuardRepository {
         // Domain validates ACTIVE LEAF, Rupiah integer,
         // allowed transaction type, direction, sequence,
         // insufficient balance and overflow.
-        const applied = (reversal ? applyAllocationReversalMovement : applyAllocationBalanceMovement)({
+        const applied = (reversal === 'cashOut' ? applyAllocationCashOutReversalMovement : reversal ? applyAllocationReversalMovement : applyAllocationBalanceMovement)({
             movement: command,
             currentBalance: existing,
             node

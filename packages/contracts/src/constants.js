@@ -8,7 +8,7 @@ export const TRANSACTION_TYPE = Object.freeze({
 
 // Read recognition is intentionally separate from the four supported writers.
 export const READ_TRANSACTION_TYPE = Object.freeze({
-    ...TRANSACTION_TYPE, CASH_IN_REVERSAL: 'CASH_IN_REVERSAL'
+    ...TRANSACTION_TYPE, CASH_IN_REVERSAL: 'CASH_IN_REVERSAL', CASH_OUT_REVERSAL: 'CASH_OUT_REVERSAL'
 });
 
 export const CASH_IN_ORIGIN = Object.freeze({

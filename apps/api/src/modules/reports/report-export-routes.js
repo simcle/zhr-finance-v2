@@ -15,6 +15,7 @@ export function exportError(error){
         const statuses={VALIDATION_ERROR:400,EXPORT_DATA_INVALID:500,EXPORT_TOO_LARGE:503,EXPORT_TIMEOUT:503,EXPORT_CANCELLED:499,EXPORT_USER_BUSY:429,EXPORT_CAPACITY_BUSY:503};
         return Object.hasOwn(statuses,error.code)?{status:statuses[error.code],code:error.code}:{status:500,code:'INTERNAL_ERROR'};
     }
+    if(error?.code==='REVISION_LIMIT_EXCEEDED')return{status:409,code:'REVISION_LIMIT_EXCEEDED'};
     if(queries.some(type=>error instanceof type))return{status:400,code:'VALIDATION_ERROR'};
     if(missing.some(type=>error instanceof type))return{status:404,code:'NOT_FOUND'};
     if(error instanceof AllocationReportLimitError||error instanceof CashOutSummaryLimitError)return{status:503,code:'EXPORT_TOO_LARGE'};

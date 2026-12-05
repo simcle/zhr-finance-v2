@@ -8,7 +8,7 @@ const cutoff = () => new Date('2026-12-01T00:00:00Z');
 const bucket = (type, amount, count = 1, date = '2026-11-01') => ({ _id: { type, date }, amount: decimal(amount), count: decimal(count), invalid: 0 });
 test('External cash flow excludes both internal movement types; daily sums reconcile', () => {
  const result = buildCashFlow([bucket('CASH_IN',100),bucket('CASH_OUT',30),bucket('BOOK_TRANSFER',50),bucket('ALLOCATION_REALLOCATION',20),bucket('CASH_IN',10,1,'2026-11-02')],period(),cutoff());
- assert.deepEqual(result.totals,{cashIn:{amount:110,count:2},cashOut:{amount:30,count:1},bookTransfer:{amount:50,count:1},allocationReallocation:{amount:20,count:1},ordinaryCashIn:{amount:110,count:2},replacementCredits:{amount:0,count:0},grossCashIn:{amount:110,count:2},reversalDebits:{amount:0,count:0},netCashIn:110,netExternalMovement:80,transactionCount:5});
+ assert.deepEqual(result.totals,{cashIn:{amount:110,count:2},cashOut:{amount:30,count:1},bookTransfer:{amount:50,count:1},allocationReallocation:{amount:20,count:1},ordinaryCashIn:{amount:110,count:2},replacementCredits:{amount:0,count:0},grossCashIn:{amount:110,count:2},reversalDebits:{amount:0,count:0},netCashIn:110,ordinaryCashOut:{amount:30,count:1},replacementDebits:{amount:0,count:0},grossCashOut:{amount:30,count:1},reversalCredits:{amount:0,count:0},netCashOut:30,netExternalMovement:80,transactionCount:5});
  assert.equal(result.daily.length,30);
  for(const key of ['cashIn','cashOut'])for(const field of ['amount','count'])assert.equal(result.daily.reduce((sum,row)=>sum+row[key][field],0),result.totals[key][field]);
  assert.equal(result.daily.reduce((sum,row)=>sum+row.netExternalMovement,0),80);

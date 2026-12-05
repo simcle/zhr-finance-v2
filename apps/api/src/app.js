@@ -1,3 +1,4 @@
+import {registerCashOutRevisionRoutes} from './modules/transactions/cash-out-revision-routes.js';
 import {registerCashInRevisionRoutes} from './modules/transactions/cash-in-revision-routes.js';
 import {registerReportExportRoutes} from './modules/reports/report-export-routes.js';
 
@@ -62,6 +63,7 @@ export function createApp({
     financialPostings,
     financialReads,
     cashInRevisions,
+    cashOutRevisions,
     cashOutTargets,
     allocationBalances,
     physicalBalances,
@@ -89,6 +91,7 @@ export function createApp({
         }
     }
 
+    if(cashOutRevisions&&(!auth||typeof auth.authConfig?.allowedOrigin!=='string'||!auth.authConfig.allowedOrigin))throw Error('Cash Out revisions require authentication and an exact Origin');
     if(cashInRevisions&&(!auth||typeof auth.authConfig?.allowedOrigin!=='string'||!auth.authConfig.allowedOrigin))throw Error('Cash In revisions require authentication and an exact Origin');
 
     if (financialReads && !auth) {
@@ -360,6 +363,7 @@ export function createApp({
         // M02.4E2 — FINANCIAL READ ROUTES
         // ====================================================
 
+        if(cashOutRevisions)app.register(registerCashOutRevisionRoutes,{service:cashOutRevisions,guards,allowedOrigin:authConfig.allowedOrigin});
         if(cashInRevisions)app.register(registerCashInRevisionRoutes,{service:cashInRevisions,guards,allowedOrigin:authConfig.allowedOrigin});
 
         if (financialReads) {
@@ -369,6 +373,7 @@ export function createApp({
                     prefix: '/api/v1/transactions',
                     transactions: financialReads,
                     cashInRevisions,
+                    cashOutRevisions,
                     guards
                 }
             );

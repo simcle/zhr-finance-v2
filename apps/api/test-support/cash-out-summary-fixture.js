@@ -84,7 +84,7 @@ export function summaryExpenseFixture(amounts = [1], dates = []) {
 const equal = (a, b) => a instanceof ObjectId && b instanceof ObjectId && a.equals(b);
 const matches = (value, target) => Array.isArray(value) ? value.some(v => equal(v, target)) : equal(value, target);
 export function summaryMonthlyEnvelopes(f, parsed, cutoff = summaryCutoff, limit = Infinity) {
-    return f.transactions.filter(t => t.type === 'CASH_OUT' && t.status === 'POSTED' && t.postedAt >= parsed.periodStart &&
+    return f.transactions.filter(t => ['CASH_OUT','CASH_OUT_REVERSAL'].includes(t.type) && t.status === 'POSTED' && t.postedAt >= parsed.periodStart &&
         t.postedAt < parsed.periodEndExclusive && t.postedAt < cutoff).sort((a, b) => b.postedAt - a.postedAt || String(b._id).localeCompare(String(a._id))).slice(0, limit).map(t => ({ ...t,
         physicalEntries: f.physicalEntries.filter(e => matches(e.transactionId, t._id)).slice(0, 2),
         allocationEntries: f.allocationEntries.filter(e => matches(e.transactionId, t._id)).slice(0, 2),
@@ -134,7 +134,7 @@ export function summaryMemoryRepository({ fixture = cashOutSummaryFixture(), lim
                 }
                 const physical = name === 'physical_account_ledgers', entries = physical ? f.physicalEntries : f.allocationEntries;
                 const key = physical ? 'accountId' : 'allocationId', ids = match[key]?.$in;
-                const rows = entries.filter(e => ids ? ids.some(id => matches(e[key], id)) : e.transactionType === 'CASH_OUT').slice(0, cap);
+                const rows = entries.filter(e => ids ? ids.some(id => matches(e[key], id)) : ['CASH_OUT','CASH_OUT_REVERSAL'].includes(e.transactionType)).slice(0, cap);
                 return cursor(rows.map(e => {
                     const parents = f.transactions.filter(t => matches(e.transactionId, t._id)).slice(0, 2);
                     const result = { _id: e._id, owner: e[key], transactionId: e.transactionId, parents };

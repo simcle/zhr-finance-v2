@@ -71,3 +71,9 @@ test('Unknown presentation type has a safe explicit fallback',()=>view({read:asy
  await choose(v);assert.equal(v.root.querySelector('tbody .movement-type').textContent,'Unknown transaction type');
  assert.doesNotMatch(v.root.querySelector('tbody').textContent,/UNSUPPORTED_PRIVATE_ENUM/);
 }));
+
+test('CO-03 Cash Out reversal credit and replacement labels remain distinct from Cash In',()=>view({read:async query=>{
+    const r=movementFixture(query);r.totals.netCashOut=-10;
+    r.rows[0]={...r.rows[0],type:'CASH_OUT_REVERSAL',direction:'IN',amount:100,balanceBefore:0,balanceAfter:100};
+    r.rows[1]={...r.rows[1],type:'CASH_OUT',correctionTransactionId:r.rows[0].transactionId};return r;
+}},async v=>{await choose(v);assert.match(v.root.textContent,/Net Cash Out.*-Rp10/);assert.match(v.root.querySelectorAll('tbody tr')[0].textContent,/Cash Out Reversal.*IN/);assert.match(v.root.querySelectorAll('tbody tr')[1].textContent,/Replacement Cash Out/);}));

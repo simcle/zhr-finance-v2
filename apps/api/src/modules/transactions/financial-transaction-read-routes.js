@@ -381,6 +381,7 @@ export function publicFinancialTransaction(
 
             break;
 
+        case TRANSACTION_TYPE.CASH_OUT_REVERSAL:
         case TRANSACTION_TYPE.CASH_OUT:
             result.accountId = publicId(
                 record.accountId
@@ -420,11 +421,16 @@ export function publicFinancialTransaction(
 export function publicRevisionFields(record) {
     const result={};
     if(record.resolutionState!==undefined){
-        if(record.type!==TRANSACTION_TYPE.CASH_IN||record.status!=='POSTED'||!['NONE','REVERSED','CORRECTED'].includes(record.resolutionState))throw new TypeError('Invalid resolution state');
+        if(![TRANSACTION_TYPE.CASH_IN,TRANSACTION_TYPE.CASH_OUT].includes(record.type)||record.status!=='POSTED'||!['NONE','REVERSED','CORRECTED'].includes(record.resolutionState))throw new TypeError('Invalid resolution state');
         result.resolutionState=record.resolutionState;
     }
     for(const field of ['reversesTransactionId','replacementTransactionId','correctionTransactionId','compensationTransactionId']){
         if(record[field]!==undefined)result[field]=publicId(record[field]);
+    }
+    if(record.type===TRANSACTION_TYPE.CASH_OUT_REVERSAL){
+        if(record.status!=='POSTED'||!(record.postedBy instanceof ObjectId)||!result.reversesTransactionId||!['REVERSE_CASH_OUT','CORRECT_CASH_OUT'].includes(record.operation)||
+            (record.operation==='CORRECT_CASH_OUT')!==!!result.replacementTransactionId||typeof record.reason!=='string'||record.reason.trim()!==record.reason||!record.reason||record.reason.length>500)throw new TypeError('Invalid Cash Out reversal');
+        result.operation=record.operation;result.reason=record.reason;
     }
     if(record.type===TRANSACTION_TYPE.CASH_IN_REVERSAL){
         if(record.status!=='POSTED'||!(record.postedBy instanceof ObjectId)||!result.reversesTransactionId||!['REVERSE_CASH_IN','CORRECT_CASH_IN'].includes(record.operation)||
@@ -530,6 +536,7 @@ async function executeRead(
     try {
         return await operation();
     } catch (error) {
+        if(error?.code==='REVISION_LIMIT_EXCEEDED')return sendError(request,reply,409,'REVISION_LIMIT_EXCEEDED','Revision read resource limit exceeded.');
         if (
             error instanceof
                 FinancialTransactionReadValidationError
@@ -586,7 +593,8 @@ export async function registerFinancialReadRoutes(
     const {
         transactions,
         guards,
-        cashInRevisions
+        cashInRevisions,
+        cashOutRevisions
     } = options ?? {};
 
     if (
@@ -610,6 +618,7 @@ export async function registerFinancialReadRoutes(
     }
 
     const revisionAvailable = cashInRevisionCapability(cashInRevisions);
+    const cashOutRevisionAvailable = cashInRevisionCapability(cashOutRevisions);
 
     const readGuards = [
         guards.requireAuth,
@@ -712,7 +721,7 @@ export async function registerFinancialReadRoutes(
                             ),
                         capabilities: {cashInRevision: {
                             available: await revisionAvailable(request.authUser)
-                        }}
+                        },cashOutRevision:{available:await cashOutRevisionAvailable(request.authUser)}}
                     });
                 }
             );

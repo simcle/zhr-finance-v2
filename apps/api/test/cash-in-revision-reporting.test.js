@@ -84,10 +84,10 @@ test('Dashboard primary Net Cash In is signed; guard-based current balances rema
     assert.equal(report.physicalTotal,90000000);assert.equal(report.allocationTotal,90000000);
     assert.equal(report.activity.find(row=>row.type==='CASH_OUT').amount,0);
 });
-for(const reportName of ['cash-flow','account-movements','allocation-movements'])test(`${reportName} CSV v2 retains exact signed net, separate reversal and immutable references`,async()=>{
+for(const reportName of ['cash-flow','account-movements','allocation-movements'])test(`${reportName} CSV v3 retains exact signed net, separate reversal and immutable references`,async()=>{
     const f=cashInRevisionFixture(),data=reportName==='cash-flow'?cashFlow(f,'2027-01'):reportName==='account-movements'?await accountMovement(f,'2027-01'):await allocationMovement(f,'2027-01');
     const context={check(){}};const records=exportRecords(reportName,data,cutoff.toISOString(),context);
-    assert.equal(records.metadata.find(row=>row.key==='schemaVersion').value,'2');
+    assert.equal(records.metadata.find(row=>row.key==='schemaVersion').value,'3');
     const csv=encodeReportCsv(records,context).toString('utf8');assert.match(csv,/"totals.netCashIn","-\d+"/);
     assert.match(csv,/reversalDebits/);
     if(reportName!=='cash-flow'){assert.match(csv,/CASH_IN_REVERSAL/);assert.match(csv,/cashInReversal/);assert.match(csv,new RegExp(String(f.original._id)));assert.match(csv,new RegExp(String(f.replacement._id)));}

@@ -1,3 +1,4 @@
+import { cashOutReporting } from '@zhr-finance/contracts';
 import { ObjectId } from 'mongodb';
 import { ACCOUNT_STATUS, ACCOUNT_TYPE, ALLOCATION_STATUS } from '@zhr-finance/contracts';
 import { normalizeCreateAllocationNode } from '../allocations/allocation-domain.js';
@@ -122,7 +123,7 @@ function leaf(tree, value) {
 }
 
 export function validateSummaryCashOut(transaction, tree) {
-    if (!transaction || transaction.type !== 'CASH_OUT' || transaction.status !== 'POSTED' ||
+    if (!transaction || !['CASH_OUT','CASH_OUT_REVERSAL'].includes(transaction.type) || transaction.status !== 'POSTED' ||
         !date(transaction.postedAt) || !date(transaction.transactionAt) ||
         !Array.isArray(transaction.physicalEntries) || !Array.isArray(transaction.allocationEntries) ||
         !Array.isArray(transaction.accounts) || transaction.accounts.length !== 1) summaryInvalid();
@@ -132,7 +133,7 @@ export function validateSummaryCashOut(transaction, tree) {
     try {
         classifyAccountMovement({ ...transaction, ledgers: transaction.physicalEntries }, account.accountId);
         const classified = classifyAllocationMovement({ ...transaction, ledgers: transaction.allocationEntries }, owner.allocationId);
-        if (classified.category !== 'cashOut') summaryInvalid();
+        if (!['cashOut','reversalCredits'].includes(classified.category)) summaryInvalid();
     } catch { summaryInvalid(); }
     return { transactionId: summaryId(transaction._id), allocationId: owner.allocationId, accountId: account.accountId, amount: transaction.amount };
 }
@@ -159,7 +160,7 @@ export function validateSummaryReverseCashOut(envelope, tree) {
     summaryId(envelope._id);
     if (!Array.isArray(envelope.parents) || envelope.parents.length !== 1) summaryInvalid();
     const parent = envelope.parents[0];
-    if (summaryId(parent?._id) !== summaryId(envelope.transactionId) || parent.type !== 'CASH_OUT' ||
+    if (summaryId(parent?._id) !== summaryId(envelope.transactionId) || !['CASH_OUT','CASH_OUT_REVERSAL'].includes(parent.type) ||
         !date(parent.postedAt) || summaryId(parent.allocationId) !== owner.allocationId) summaryInvalid();
 }
 
@@ -170,14 +171,14 @@ export function validateSummaryPhysicalHistory(envelope) {
     if (!Array.isArray(envelope.parents) || envelope.parents.length !== 1) summaryInvalid();
     const parent = envelope.parents[0];
     if (summaryId(parent?._id) !== summaryId(envelope.transactionId) || !date(parent.postedAt) ||
-        !['CASH_IN', 'CASH_OUT', 'BOOK_TRANSFER', 'CASH_IN_REVERSAL'].includes(parent.type) ||
+        !['CASH_IN', 'CASH_OUT', 'BOOK_TRANSFER', 'CASH_IN_REVERSAL', 'CASH_OUT_REVERSAL'].includes(parent.type) ||
         ![parent.accountId, parent.sourceAccountId, parent.destinationAccountId].some(v => v instanceof ObjectId && v.toHexString() === owner)) summaryInvalid();
 }
 
 export function createCashOutSummary({ tree, parsed, cutoff, paymentAccount = null }) {
     if (!date(cutoff)) summaryInvalid();
     const selection = summarySelection(tree, parsed.rootAllocationId), selectedLeaves = new Set(selection.leafIds);
-    const metrics = new Map(tree.preorder.map(n => [n.allocationId, { amount: 0n, count: 0n }]));
+    const metrics = new Map(tree.preorder.map(n => [n.allocationId, { amount:0n,count:0n,ordinaryAmount:0n,ordinaryCount:0n,replacementAmount:0n,replacementCount:0n,reversalAmount:0n,reversalCount:0n }]));
     const seenTransactions = new Set();
     let previous = null;
     return {
@@ -192,7 +193,10 @@ export function createCashOutSummary({ tree, parsed, cutoff, paymentAccount = nu
             previous = order;
             if (!selectedLeaves.has(row.allocationId) || parsed.accountId !== null && parsed.accountId !== row.accountId) return row;
             const metric = metrics.get(row.allocationId);
-            metric.amount += BigInt(row.amount); metric.count++;
+            const category=transaction.type==='CASH_OUT_REVERSAL'?'reversal':transaction.correctionTransactionId?'replacement':'ordinary';
+            metric[category+'Amount']+=BigInt(row.amount);metric[category+'Count']++;
+            if(category!=='reversal'){metric.amount += BigInt(row.amount); metric.count++;}
+            for(const value of Object.values(metric))summaryNumber(value);
             summaryNumber(metric.amount); summaryNumber(metric.count);
             return row;
         },
@@ -201,12 +205,14 @@ export function createCashOutSummary({ tree, parsed, cutoff, paymentAccount = nu
             for (const node of tree.preorder.slice().reverse()) {
                 if (node.parentId !== null) {
                     const source = rolled.get(node.allocationId), target = rolled.get(node.parentId);
-                    target.amount += source.amount; target.count += source.count;
-                    summaryNumber(target.amount); summaryNumber(target.count);
+                    for(const key of Object.keys(target)){target[key]+=source[key];summaryNumber(target[key]);}
                 }
             }
             const total = selection.roots.reduce((n, node) => n + rolled.get(node.allocationId).amount, 0n);
             const count = selection.roots.reduce((n, node) => n + rolled.get(node.allocationId).count, 0n);
+            const publicMetrics=m=>{const reporting=cashOutReporting({ordinaryCashOut:{amount:summaryNumber(m.ordinaryAmount),count:summaryNumber(m.ordinaryCount)},replacementDebits:{amount:summaryNumber(m.replacementAmount),count:summaryNumber(m.replacementCount)},reversalCredits:{amount:summaryNumber(m.reversalAmount),count:summaryNumber(m.reversalCount)}});
+                return {...reporting,reversalTransactionCount:reporting.reversalCredits.count,activityTransactionCount:summaryNumber(m.count+m.reversalCount)};};
+            const complete=selection.roots.reduce((result,node)=>{for(const key of Object.keys(result))result[key]+=rolled.get(node.allocationId)[key];return result;},Object.fromEntries(Object.keys(metrics.values().next().value??{amount:0n,count:0n,ordinaryAmount:0n,ordinaryCount:0n,replacementAmount:0n,replacementCount:0n,reversalAmount:0n,reversalCount:0n}).map(key=>[key,0n])));
             const frontier = selection.selected ? selection.selected.nodeKind === 'LEAF' ? [selection.selected] : selection.selected.children : tree.roots;
             return {
                 month: parsed.month, timezone: parsed.timezone, dateBasis: 'postedAt', status: 'POSTED',
@@ -215,11 +221,11 @@ export function createCashOutSummary({ tree, parsed, cutoff, paymentAccount = nu
                 appliedFilters: { rootAllocationId: parsed.rootAllocationId, accountId: parsed.accountId },
                 scope: { kind: parsed.rootAllocationId === null ? 'ALL' : 'SUBTREE', rootAllocationId: parsed.rootAllocationId, ancestorPath: selection.ancestorPath },
                 paymentAccount,
-                totals: { totalCashOut: summaryNumber(total), uniqueTransactionCount: summaryNumber(count), allocationEntryCount: summaryNumber(count) },
+                totals: { ...publicMetrics(complete),totalCashOut: summaryNumber(total), uniqueTransactionCount: summaryNumber(count), allocationEntryCount: summaryNumber(count) },
                 nodes: selection.nodes.map(node => {
                     const m = rolled.get(node.allocationId);
                     return { allocationId: node.allocationId, parentId: node.parentId, name: node.name, nodeKind: node.nodeKind, status: node.status,
-                        depth: node.depth - (selection.selected?.depth ?? 0), totalCashOut: summaryNumber(m.amount),
+                        ...publicMetrics(m),depth: node.depth - (selection.selected?.depth ?? 0), totalCashOut: summaryNumber(m.amount),
                         uniqueTransactionCount: summaryNumber(m.count), allocationEntryCount: summaryNumber(m.count), shareOfFilteredTotalBps: summaryShare(m.amount, total) };
                 }),
                 chartNodeIds: frontier.filter(n => rolled.get(n.allocationId).amount > 0n).map(n => n.allocationId)

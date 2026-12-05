@@ -290,7 +290,7 @@
                                         class="text-xs font-medium text-slate-700"
                                     >
                                         {{
-                                            transaction.correctionTransactionId ? 'Replacement Cash In' : transactionTypeLabel(
+                                            transaction.correctionTransactionId ? (transaction.type==='CASH_OUT'?'Replacement Cash Out':'Replacement Cash In') : transactionTypeLabel(
                                                 transaction.type
                                             )
                                         }}

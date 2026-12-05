@@ -1,3 +1,5 @@
+import {CashOutRevisionService} from './modules/transactions/cash-out-revision-service.js';
+import {cashOutRevisionWritesEnabled} from './modules/transactions/cash-out-revision-readiness.js';
 import {CashInRevisionService} from './modules/transactions/cash-in-revision-service.js';
 import {revisionWritesEnabled} from './modules/transactions/cash-in-revision-indexes.js';
 import {ReportExportService} from './modules/reports/report-export-service.js';
@@ -60,6 +62,7 @@ import { AllocationSettingsReadRepository } from './modules/allocations/allocati
 const config = loadConfig();
 const authConfig = loadAuthConfig(config.nodeEnv);
 const enableCashInRevisions=revisionWritesEnabled();
+const enableCashOutRevisions=cashOutRevisionWritesEnabled();
 
 const database = createDatabase(config);
 
@@ -123,6 +126,9 @@ const reallocation =
 
 const cashInRevisions=enableCashInRevisions?new CashInRevisionService({client:database.client,databaseName:config.mongodbDatabase,enabled:true}):undefined;
 
+// Construct disabled CO service too: reads remain available; dedicated writes fail closed.
+const cashOutRevisions=new CashOutRevisionService({client:database.client,databaseName:config.mongodbDatabase,enabled:enableCashOutRevisions});
+
 const financialPostings = {
     cashIn,
     cashOut,
@@ -183,6 +189,7 @@ const app = createApp({
     financialPostings,
     financialReads,
     cashInRevisions,
+    cashOutRevisions,
     cashOutTargets,
     allocationBalances,
     physicalBalances,
@@ -259,6 +266,7 @@ try {
     // Never provision revision indexes at startup. Opt-in activation requires
     // separately reviewed/provisioned indexes and replica-set readiness.
     await cashInRevisions?.initialize();
+    await cashOutRevisions.initialize();
 
     // FinancialReads is strictly read-only.
     // Existing transaction and ledger indexes are

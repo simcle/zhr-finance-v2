@@ -1,3 +1,4 @@
+import { readCashOutSummaryMetrics } from '../src/services/cash-out-read-contract.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../src/services/api.js';
@@ -39,8 +40,10 @@ test('Frontend fixtures and real committed backend responses satisfy both public
     const { summaryMemoryRepository } = await import('../../api/test-support/cash-out-summary-fixture.js');
     for (const filters of [{}, { rootAllocationId: id(2) }, { rootAllocationId: id(3), accountId: id(20) }]) {
         const q = { month, ...filters };
-        assert.deepEqual(publicCashOutSummary(cashOutSummaryFixture(q), q), cashOutSummaryFixture(q));
-        assert.deepEqual(publicCashOutTransactions(cashOutDetailFixture(q), q), cashOutDetailFixture(q));
+        const legacySummary=cashOutSummaryFixture(q);
+        assert.deepEqual(publicCashOutSummary(legacySummary,q),{...legacySummary,totals:{...legacySummary.totals,...readCashOutSummaryMetrics(legacySummary.totals)},nodes:legacySummary.nodes.map(node=>({...node,...readCashOutSummaryMetrics(node)}))});
+        const legacyDetail=cashOutDetailFixture(q);
+        assert.deepEqual(publicCashOutTransactions(legacyDetail,q),{...legacyDetail,totals:{...legacyDetail.totals,...readCashOutSummaryMetrics(legacyDetail.totals)}});
         const repo = summaryMemoryRepository().repo, s = await repo.read(q), d = await repo.readTransactions(q);
         assert.equal(parseCashOutSummary(s, q), s); assert.equal(parseCashOutTransactions(d, q), d);
     }

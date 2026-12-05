@@ -1,3 +1,5 @@
+import { cashOutSummaryRevisionKeys, readCashOutSummaryMetrics } from './cash-out-read-contract.js';
+import { revisionReadKeys, readRevisionFields } from './transaction-read-contract.js';
 import { ApiError } from './api.js';
 import { allocationSettingsReader } from './allocation-settings.js';
 import { listPhysicalAccounts } from './accounts.js';
@@ -37,7 +39,7 @@ function metadata(r, q) {
         r.metadataBasis !== 'current' || r.hierarchyBasis !== 'current' || !uint(r.hierarchyRevision)) invalid();
     exact(r.appliedFilters, ['rootAllocationId', 'accountId']);
     if (r.appliedFilters.rootAllocationId !== (q.rootAllocationId || null) || r.appliedFilters.accountId !== (q.accountId || null)) invalid();
-    exact(r.totals, metrics);
+    exact(r.totals,[...metrics,...cashOutSummaryRevisionKeys(r.totals)]);readCashOutSummaryMetrics(r.totals);
     if (metrics.some(key => !uint(r.totals[key])) || r.totals.uniqueTransactionCount !== r.totals.allocationEntryCount ||
         (r.totals.totalCashOut === 0) !== (r.totals.uniqueTransactionCount === 0) || r.totals.uniqueTransactionCount > r.totals.totalCashOut) invalid();
 }
@@ -60,7 +62,7 @@ export function parseCashOutSummary(r, query) {
     if (!q.rootAllocationId && ancestors.size) invalid();
     const index = new Map(), stack = [], roots = [], children = new Map(), siblings = new Map();
     for (const [i, n] of r.nodes.entries()) {
-        exact(n, ['allocationId', 'parentId', 'name', 'nodeKind', 'status', 'depth', ...metrics, 'shareOfFilteredTotalBps']); nodeMetadata(n);
+        exact(n, ['allocationId', 'parentId', 'name', 'nodeKind', 'status', 'depth', ...metrics,...cashOutSummaryRevisionKeys(n), 'shareOfFilteredTotalBps']); nodeMetadata(n);readCashOutSummaryMetrics(n);
         if (index.has(n.allocationId) || ancestors.has(n.allocationId) || n.parentId !== null && !id(n.parentId) || !uint(n.depth) ||
             metrics.some(key => !uint(n[key])) || n.uniqueTransactionCount !== n.allocationEntryCount ||
             (n.totalCashOut === 0) !== (n.uniqueTransactionCount === 0) || n.uniqueTransactionCount > n.totalCashOut) invalid();
@@ -87,6 +89,10 @@ export function parseCashOutSummary(r, query) {
         if (BigInt(n[key]) !== (children.get(n.allocationId) ?? []).reduce((s, c) => s + BigInt(c[key]), 0n)) invalid();
     }
     for (const key of metrics) if (BigInt(r.totals[key]) !== roots.reduce((s, n) => s + BigInt(n[key]), 0n)) invalid();
+    for(const key of ['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'])for(const field of ['amount','count']){
+        for(const node of r.nodes)if(node.nodeKind==='GROUP'&&BigInt(readCashOutSummaryMetrics(node)[key][field])!==(children.get(node.allocationId)??[]).reduce((sum,c)=>sum+BigInt(readCashOutSummaryMetrics(c)[key][field]),0n))invalid();
+        if(BigInt(readCashOutSummaryMetrics(r.totals)[key][field])!==roots.reduce((sum,node)=>sum+BigInt(readCashOutSummaryMetrics(node)[key][field]),0n))invalid();
+    }
     const frontier = q.rootAllocationId ? r.nodes[0].nodeKind === 'LEAF' ? [r.nodes[0]] : children.get(q.rootAllocationId) ?? [] : roots;
     same(r.chartNodeIds, frontier.filter(n => n.totalCashOut > 0).map(n => n.allocationId));
     if (q.accountId) {
@@ -113,19 +119,21 @@ export function parseCashOutTransactions(r, query) {
     const cursor = q.cursor ? decodeCursor(q.cursor, q) : null;
     if (cursor && (cursor.postedAt < r.periodStart || cursor.postedAt >= r.periodEndExclusive)) invalid();
     exact(r.pagination, ['limit', 'hasMore', 'nextCursor']); const p = r.pagination;
-    if (p.limit !== q.limit || typeof p.hasMore !== 'boolean' || !Array.isArray(r.rows) || r.rows.length > q.limit || r.rows.length > r.totals.uniqueTransactionCount ||
-        p.hasMore && (r.rows.length !== q.limit || r.totals.uniqueTransactionCount <= r.rows.length)) invalid();
+    if (p.limit !== q.limit || typeof p.hasMore !== 'boolean' || !Array.isArray(r.rows) || r.rows.length > q.limit || r.rows.length > readCashOutSummaryMetrics(r.totals).activityTransactionCount ||
+        p.hasMore && (r.rows.length !== q.limit || readCashOutSummaryMetrics(r.totals).activityTransactionCount <= r.rows.length)) invalid();
+    const totals=readCashOutSummaryMetrics(r.totals);
     let previous, amount = 0n; const seen = new Set();
     for (const row of r.rows) {
-        exact(row, rowKeys);
+        exact(row,[...rowKeys,...revisionReadKeys.filter(key=>Object.hasOwn(row,key)),...(Object.hasOwn(row,'direction')?['direction']:[])]);readRevisionFields(row);
         if (!id(row.transactionId) || seen.has(row.transactionId) || !id(row.accountId) || !id(row.allocationId) || typeof row.transactionNo !== 'string' || !row.transactionNo.trim() ||
-            row.type !== 'CASH_OUT' || row.status !== 'POSTED' || !timestamp(row.postedAt) || !timestamp(row.transactionAt) || !uint(row.amount) || row.amount === 0 ||
+            !['CASH_OUT','CASH_OUT_REVERSAL'].includes(row.type) || row.status !== 'POSTED' || !timestamp(row.postedAt) || !timestamp(row.transactionAt) || !uint(row.amount) || row.amount === 0 ||
             row.postedAt < r.periodStart || row.postedAt >= r.periodEndExclusive || row.postedAt >= r.cutoffExclusive || q.accountId && row.accountId !== q.accountId ||
             !after(row, cursor) || previous && !after(row, { postedAt: previous.postedAt, id: previous.transactionId })) invalid();
-        amount += BigInt(row.amount); seen.add(row.transactionId); previous = row;
+        if(row.direction!==undefined&&row.direction!==(row.type==='CASH_OUT_REVERSAL'?'IN':'OUT'))invalid();
+        amount += (row.type==='CASH_OUT_REVERSAL'?-1n:1n)*BigInt(row.amount); seen.add(row.transactionId); previous = row;
     }
-    if (amount > BigInt(r.totals.totalCashOut) || !cursor && (r.rows.length !== Math.min(q.limit, r.totals.uniqueTransactionCount) ||
-        p.hasMore !== (r.totals.uniqueTransactionCount > q.limit) || !p.hasMore && amount !== BigInt(r.totals.totalCashOut))) invalid();
+    if (amount > BigInt(totals.grossCashOut.amount)||amount < -BigInt(totals.reversalCredits.amount) || !cursor && (r.rows.length !== Math.min(q.limit,totals.activityTransactionCount) ||
+        p.hasMore !== (totals.activityTransactionCount > q.limit) || !p.hasMore && amount !== BigInt(totals.netCashOut))) invalid();
     if (p.hasMore) {
         if (typeof p.nextCursor !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(p.nextCursor)) invalid();
         const c = decodeCursor(p.nextCursor, q), last = r.rows.at(-1);

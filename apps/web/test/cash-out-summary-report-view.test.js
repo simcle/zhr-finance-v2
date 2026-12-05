@@ -131,7 +131,7 @@ test('Summary/detail snapshot changes retain both authoritative values and show 
 }));
 test('Zero report has real Rp0, empty donut state and a valid empty transaction page', () => view({ empty: true }, async v => {
     assert.deepEqual([...v.root.querySelectorAll('.report-kpis strong')].map(n => n.textContent), ['Rp0', '0', '0']);
-    assert.equal(v.root.querySelector('svg[role="img"]'), null); assert.match(v.root.textContent, /Tidak ada Cash Out/);
+    assert.equal(v.root.querySelector('svg[role="img"]'), null); assert.match(v.root.textContent, /Tidak ada debit Cash Out/);
     await click(v, 'Lihat transaksi scope ini'); assert.match(v.root.textContent, /Tidak ada transaksi Cash Out/); assert.equal(v.root.querySelector('.transaction-table'), null);
     assert.equal(button(v, 'Next').disabled, true);
 }));
@@ -310,3 +310,19 @@ test('Shared page ownership never reaches the real teleported transaction modal'
     assert.equal(dialog.closest('.shell-content'),null);assert.equal(dialog.querySelector('.transaction-modal-body').closest('.shell-page'),null);
     assert.equal(v.root.querySelectorAll('.shell-content > .shell-page').length,1);await click(v,'Tutup');assert.equal(modal(v),null);
 }));
+
+test('CO-03 reversal-only month keeps nonzero activity, negative net and drilldown while gross chart is empty',async()=>{
+    const {cashOutReadFixture,cashOutReadId}=await import('../../api/test-support/cash-out-revision-fixtures.js');
+    const {summaryMemoryRepository}=await import('../../api/test-support/cash-out-summary-fixture.js');
+    const f=cashOutReadFixture({corrections:0,terminalReversal:true});f.original.postedAt=new Date('2026-10-01');f.reversal.postedAt=f.reversal.transactionAt=new Date('2026-11-02');
+    const root=cashOutReadId(700),fixture={control:{_id:'GLOBAL',revision:1,fenceVersion:1},transactions:f.records,physicalEntries:f.physical,allocationEntries:f.allocations,
+        accounts:[{_id:f.original.accountId,code:'CASH',name:'Synthetic cash',type:'CASH',status:'INACTIVE'}],
+        allocations:[{_id:root,parentId:null,name:'Current group',nodeKind:'GROUP',status:'ACTIVE'},{_id:f.original.allocationId,parentId:root,name:'Current leaf',nodeKind:'LEAF',status:'ARCHIVED'}]};
+    const repo=summaryMemoryRepository({fixture}).repo;repo.now=()=>new Date('2026-12-01');
+    await view({summary:q=>repo.read(q),detail:q=>repo.readTransactions({...q,limit:String(q.limit)})},async v=>{
+        assert.match(v.root.textContent,/Net Cash Out -Rp100.*1 aktivitas \(1 reversal\)/);
+        assert.equal(v.root.querySelector('svg[role="img"]'),null);assert.match(v.root.textContent,/Tidak ada debit Cash Out untuk distribusi gross/);
+        await click(v,'Lihat transaksi scope ini');assert.match(v.root.querySelector('[role="dialog"]').textContent,/Cash Out Reversal · IN/);
+        assert.equal(v.root.querySelectorAll('[role="dialog"] tbody tr').length,1);
+    });
+});

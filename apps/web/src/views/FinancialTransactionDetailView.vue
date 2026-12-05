@@ -48,6 +48,14 @@
             @committed="refresh"
             @unavailable="revisionAvailable = false"
         />
+        <CashOutRevisionActions
+            :transaction="transaction"
+            :available="cashOutRevisionAvailable"
+            :account-label="accountLabel(transaction?.accountId)"
+            @committed="refresh"
+            @refresh="refresh"
+            @unavailable="cashOutRevisionAvailable = false"
+        />
 
         <div
             v-if="loading"
@@ -122,7 +130,7 @@
                         </div>
 
                         <div class="mt-1 text-sm font-medium text-slate-800">
-                            {{ transaction.correctionTransactionId ? 'Replacement Cash In' : transactionTypeLabel(transaction.type) }}
+                            {{ transaction.correctionTransactionId ? (transaction.type==='CASH_OUT'?'Replacement Cash Out':'Replacement Cash In') : transactionTypeLabel(transaction.type) }}
                         </div>
                     </div>
 
@@ -411,6 +419,7 @@
 
 <script setup>
 import CashInRevisionActions from '../components/transactions/CashInRevisionActions.vue';
+import CashOutRevisionActions from '../components/transactions/CashOutRevisionActions.vue';
 import {
     computed,
     ref,
@@ -463,8 +472,9 @@ const auth = useAuthStore();
 const transaction = ref(null);
 const ledger = ref(null);
 const revisionAvailable = ref(false);
+const cashOutRevisionAvailable = ref(false);
 const relatedLinks = computed(() => [
-    ['reversesTransactionId','Original Cash In'],['replacementTransactionId','Replacement Cash In'],
+    ['reversesTransactionId',transaction.value?.type==='CASH_OUT_REVERSAL'?'Original Cash Out':'Original Cash In'],['replacementTransactionId',transaction.value?.type==='CASH_OUT_REVERSAL'?'Replacement Cash Out':'Replacement Cash In'],
     ['correctionTransactionId','Correction operation'],['compensationTransactionId','Compensation operation']
 ].filter(([field])=>transaction.value?.[field]).map(([field,label])=>({label,id:transaction.value[field]})));
 const accountMetadata = ref({});
@@ -528,6 +538,7 @@ watch(
         ledger.value = null;
         accountMetadata.value = {};
         revisionAvailable.value = false;
+        cashOutRevisionAvailable.value = false;
         if (!auth.isAuthenticated) { loading.value = false; return; }
 
         try {
@@ -555,6 +566,7 @@ watch(
             accountMetadata.value = metadata;
             transaction.value = record;
             revisionAvailable.value = available;
+            cashOutRevisionAvailable.value = detail?.cashOutRevisionAvailable === true;
             ledger.value = ledgerResult;
         } catch (error) {
             if (!current) {

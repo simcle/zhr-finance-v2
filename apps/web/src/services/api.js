@@ -13,7 +13,8 @@ export async function apiRequest(
     path,
     {
         method = 'GET',
-        body
+        body,
+        includeErrorDetails = false
     } = {}
 ) {
     const hasBody = body !== undefined;
@@ -51,11 +52,17 @@ export async function apiRequest(
     }
 
     if (!response.ok) {
-        throw new ApiError(
+        const error = new ApiError(
             response.status,
             data?.error?.code || 'REQUEST_ERROR',
             data?.error?.message || 'Permintaan gagal.'
         );
+        // Opt-in public machine outcome only; never copy arbitrary error metadata.
+        const outcome = data?.error?.details?.outcome;
+        if (includeErrorDetails && ['INSUFFICIENT_PHYSICAL_BALANCE','INSUFFICIENT_ALLOCATION_BALANCE','BALANCE_OVERFLOW','COUNTER_OVERFLOW','ALREADY_COMPENSATED','NOT_ELIGIBLE','ACCOUNT_UNAVAILABLE','CONFLICT'].includes(outcome)) {
+            error.details = { outcome };
+        }
+        throw error;
     }
 
     return data;

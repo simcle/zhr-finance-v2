@@ -13,12 +13,12 @@ const csv = async (f, q = query) => parseCsv((await f.service.prepare(report, q)
 const metadata = rows => Object.fromEntries(rows.filter(r => r[0] === 'METADATA').map(r => [r[1], r[2]]));
 const details = rows => rows.filter(r => r[0] === 'DETAIL').map(r => Object.fromEntries(rows[0].slice(3).map((key, i) => [key, r[i + 3]])));
 
-test('Approved 11 columns, version 1 framing, BOM/CRLF, totals once and kind-specific money', async () => {
+test('CO-03 33 columns, version 2 framing, BOM/CRLF, totals once and kind-specific money', async () => {
     const f = summaryExportFixture(), file = await f.service.prepare(report, query), rows = parseCsv(file.body), summary = summaryOf(rows), ds = details(rows);
-    assert.deepEqual(rows[0].slice(3), ['allocationId','parentId','depth','nodeKind','name','status','leafCashOutRupiah','groupRollupCashOutRupiah','uniqueTransactionCount','allocationEntryCount','shareOfFilteredTotalBps']);
+    assert.deepEqual(rows[0].slice(3), ['allocationId','parentId','depth','nodeKind','name','status','leafCashOutRupiah','groupRollupCashOutRupiah','uniqueTransactionCount','allocationEntryCount','shareOfFilteredTotalBps',...['leaf','groupRollup'].flatMap(kind=>[...['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'].flatMap(key=>[key+'.amount',key+'.count']),'netCashOut','reversalTransactionCount','activityTransactionCount'].map(key=>kind+'.'+key))]);
     assert.deepEqual([...file.body.subarray(0, 3)], [239,187,191]); assert.ok(file.body.toString().includes('\r\n'));
-    assert.ok(rows.every(r => r.length === 14)); assert.deepEqual(summary, { 'totals.totalCashOut':'1000', 'totals.uniqueTransactionCount':'4', 'totals.allocationEntryCount':'4' });
-    assert.equal(ds.length, 7); assert.equal(ds.reduce((sum, n) => sum + BigInt(n.leafCashOutRupiah || '0'), 0n), 1000n);
+    assert.ok(rows.every(r => r.length === 36)); assert.deepEqual(summary, { 'totals.totalCashOut':'1000', 'totals.uniqueTransactionCount':'4', 'totals.allocationEntryCount':'4', 'totals.ordinaryCashOut.amount':'1000','totals.ordinaryCashOut.count':'4','totals.replacementDebits.amount':'0','totals.replacementDebits.count':'0','totals.grossCashOut.amount':'1000','totals.grossCashOut.count':'4','totals.reversalCredits.amount':'0','totals.reversalCredits.count':'0','totals.netCashOut':'1000','totals.reversalTransactionCount':'0','totals.activityTransactionCount':'4' });
+    assert.equal(ds.length, 7);assert.equal(ds.reduce((sum,node)=>sum+BigInt(node['leaf.netCashOut']||'0'),0n),1000n);assert.ok(ds.every(node=>node.nodeKind==='GROUP'?node['leaf.netCashOut']==='':node['groupRollup.netCashOut']==='')); assert.equal(ds.reduce((sum, n) => sum + BigInt(n.leafCashOutRupiah || '0'), 0n), 1000n);
     for (const n of ds) assert.equal(n.nodeKind === 'GROUP' ? n.leafCashOutRupiah : n.groupRollupCashOutRupiah, '');
     assert.equal(ds[0].groupRollupCashOutRupiah, '600'); assert.equal(ds.find(n=>n.allocationId===String(oid(2))).groupRollupCashOutRupiah, '600');
     assert.deepEqual(ds.map(n => n.allocationId), [1,5,2,3,4,6,7].map(n => String(oid(n))));

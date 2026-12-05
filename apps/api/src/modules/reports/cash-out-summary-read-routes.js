@@ -1,3 +1,4 @@
+import { publicCashOutSummaryMetrics, CASH_OUT_SUMMARY_REVISION_FIELDS } from './cash-out-reporting-read.js';
 import { ObjectId } from 'mongodb';
 import { isDeepStrictEqual } from 'node:util';
 import { USER_ROLE } from '@zhr-finance/contracts';
@@ -29,7 +30,7 @@ function timestamp(value) {
 function metric(value) {
     if (METRIC_FIELDS.some(key => !summaryUint(value[key])) || value.uniqueTransactionCount !== value.allocationEntryCount ||
         (value.totalCashOut === 0) !== (value.uniqueTransactionCount === 0) || value.uniqueTransactionCount > value.totalCashOut) summaryInvalid();
-    return Object.fromEntries(METRIC_FIELDS.map(key => [key, value[key]]));
+    return {...Object.fromEntries(METRIC_FIELDS.map(key => [key, value[key]])),...publicCashOutSummaryMetrics(value)};
 }
 function same(a, b) { if (!isDeepStrictEqual(a, b)) summaryInvalid(); }
 
@@ -57,10 +58,10 @@ export function publicCashOutSummary(report, query) {
                 name: node.name, nodeKind: node.nodeKind, status: node.status };
         });
         if (parsed.rootAllocationId === null && ancestors.length) summaryInvalid();
-        exact(report.totals, METRIC_FIELDS);
+        exact(report.totals, [...METRIC_FIELDS,...CASH_OUT_SUMMARY_REVISION_FIELDS.filter(key=>Object.hasOwn(report.totals,key))]);
         const totals = metric(report.totals), total = BigInt(totals.totalCashOut);
         const publicNodes = report.nodes.map(node => {
-            exact(node, NODE_FIELDS); const m = metric(node);
+            exact(node, [...NODE_FIELDS,...CASH_OUT_SUMMARY_REVISION_FIELDS.filter(key=>Object.hasOwn(node,key))]); const m = metric(node);
             if (!summaryUint(node.depth) || node.shareOfFilteredTotalBps !== summaryShare(BigInt(m.totalCashOut), total)) summaryInvalid();
             return { allocationId: id(node.allocationId), parentId: node.parentId === null ? null : id(node.parentId),
                 name: node.name, nodeKind: node.nodeKind, status: node.status, depth: node.depth, ...m,
@@ -82,6 +83,10 @@ export function publicCashOutSummary(report, query) {
         }
         for (const key of METRIC_FIELDS) {
             if (BigInt(totals[key]) !== selection.roots.reduce((n, r) => n + BigInt(metrics.get(r.allocationId)[key]), 0n)) summaryInvalid();
+        }
+        for(const key of ['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'])for(const field of ['amount','count']){
+            for(const node of selection.nodes)if(node.nodeKind==='GROUP'&&BigInt(metrics.get(node.allocationId)[key][field])!==node.children.reduce((sum,c)=>sum+BigInt(metrics.get(c.allocationId)[key][field]),0n))summaryInvalid();
+            if(BigInt(totals[key][field])!==selection.roots.reduce((sum,r)=>sum+BigInt(metrics.get(r.allocationId)[key][field]),0n))summaryInvalid();
         }
         const frontier = selection.selected ? selection.selected.nodeKind === 'LEAF' ? [selection.selected] : selection.selected.children : tree.roots;
         const chartNodeIds = frontier.filter(n => metrics.get(n.allocationId).totalCashOut > 0).map(n => n.allocationId);
@@ -118,6 +123,7 @@ export async function registerCashOutSummaryReadRoutes(app, { cashOutSummary, gu
             parseCashOutSummaryQuery(request.query);
             return publicCashOutSummary(await cashOutSummary.read(request.query), request.query);
         } catch (error) {
+            if(error?.code==='REVISION_LIMIT_EXCEEDED')return reply.code(409).send({error:{code:'REVISION_LIMIT_EXCEEDED',message:'Revision read resource limit exceeded.',requestId:request.id}});
             const invalid = error instanceof CashOutSummaryQueryError, missing = error instanceof CashOutSummaryNotFoundError;
             const large = error instanceof CashOutSummaryLimitError, corrupt = error instanceof CashOutSummaryDataError || error?.code==='REVISION_DATA_INVALID';
             return reply.code(invalid ? 400 : missing ? 404 : large ? 503 : 500).send({ error: {

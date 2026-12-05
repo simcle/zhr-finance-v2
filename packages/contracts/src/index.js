@@ -23,3 +23,5 @@ export {
 } from './money.js';
 
 export { CASH_IN_REPORTING_FIELDS, cashInReporting, validateCashInReporting } from './cash-in-reporting.js';
+
+export { CASH_OUT_REPORTING_FIELDS, cashOutReporting, validateCashOutReporting } from './cash-out-reporting.js';

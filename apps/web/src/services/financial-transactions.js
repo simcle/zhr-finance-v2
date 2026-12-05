@@ -1,4 +1,5 @@
-import { readRevisionFields } from './cash-in-read-contract.js';
+import { readRevisionFields } from './transaction-read-contract.js';
+import { cashOutRevisionCapability } from './cash-out-revision-capability.js';
 
 import {
     READ_TRANSACTION_TYPE as TRANSACTION_TYPE,
@@ -296,6 +297,7 @@ function normalizeTransaction(record) {
                 record.policyVersion;
             break;
 
+        case TRANSACTION_TYPE.CASH_OUT_REVERSAL:
         case TRANSACTION_TYPE.CASH_OUT:
             transaction.accountId =
                 requirePublicId(record.accountId);
@@ -353,6 +355,7 @@ function normalizeLedgerEntry(
         !isPositiveInteger(entry.sequence) ||
         !DIRECTIONS.has(entry.direction) ||
         entry.transactionType === 'CASH_IN_REVERSAL' && entry.direction !== 'OUT' ||
+        entry.transactionType === 'CASH_OUT_REVERSAL' && entry.direction !== 'IN' ||
         !isPositiveRupiah(entry.amount) ||
         !isNonNegativeRupiah(
             entry.balanceBefore
@@ -512,7 +515,7 @@ export async function getFinancialTransaction(
     }
 
     return includeCapabilities
-        ? { transaction, revisionAvailable: revisionCapability(data) }
+        ? { transaction, revisionAvailable: revisionCapability(data), cashOutRevisionAvailable: cashOutRevisionCapability(data) }
         : transaction;
 }
 

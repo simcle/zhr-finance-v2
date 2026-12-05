@@ -11,6 +11,7 @@ export async function registerCashOutTransactionsRoutes(app, { cashOutSummary, g
             parseCashOutTransactionsQuery(request.query);
             return publicCashOutTransactions(await cashOutSummary.readTransactions(request.query), request.query);
         } catch (error) {
+            if(error?.code==='REVISION_LIMIT_EXCEEDED')return reply.code(409).send({error:{code:'REVISION_LIMIT_EXCEEDED',message:'Revision read resource limit exceeded.',requestId:request.id}});
             const invalid = error instanceof CashOutSummaryQueryError, missing = error instanceof CashOutSummaryNotFoundError;
             const large = error instanceof CashOutSummaryLimitError, corrupt = error instanceof CashOutSummaryDataError || error?.code==='REVISION_DATA_INVALID';
             return reply.code(invalid ? 400 : missing ? 404 : large ? 503 : 500).send({ error: {

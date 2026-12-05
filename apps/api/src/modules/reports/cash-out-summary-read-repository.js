@@ -1,4 +1,5 @@
-import { REVISION_FIELDS, loadCashInRevisionContext } from '../transactions/cash-in-revision-read.js';
+import { CashOutRevisionReadError } from '../transactions/cash-out-revision-read.js';
+import { REVISION_FIELDS, loadCashInRevisionContext, revisionReadRows } from '../transactions/transaction-revision-read.js';
 import { BSON, ObjectId } from 'mongodb';
 import { reportSnapshot, reportWait } from './report-export-budget.js';
 import { parseCashOutTransactionsQuery, createCashOutTransactionsPage } from './cash-out-summary-transactions-domain.js';
@@ -11,7 +12,7 @@ import {
 
 const NODE_FIELDS = { _id: 1, parentId: 1, name: 1, nodeKind: 1, status: 1 };
 const ACCOUNT_FIELDS = { _id: 1, code: 1, name: 1, type: 1, status: 1 };
-const TRANSACTION_FIELDS = { _id: 1, transactionNo: 1, type: 1, status: 1, postedAt: 1,
+const TRANSACTION_FIELDS = { ...REVISION_FIELDS,_id: 1, transactionNo: 1, type: 1, status: 1, postedAt: 1,
     transactionAt: 1, amount: 1, accountId: 1, allocationId: 1, sourceAccountId: 1,
     destinationAccountId: 1, sourceAllocationId: 1, destinationAllocationId: 1 };
 const LEDGER_FIELDS = { _id: 1, transactionId: 1, accountId: 1, allocationId: 1, transactionType: 1,
@@ -21,7 +22,7 @@ const parentLookup = () => ({ $lookup: { from: 'financial_transactions', localFi
 
 export function cashOutSummaryMonthlyPipeline(parsed, cutoff, cap = CASH_OUT_SUMMARY_LIMITS.monthlyTransactions) {
     return [
-        { $match: { type: 'CASH_OUT', status: 'POSTED', postedAt: {
+        { $match: { type: {$in:['CASH_OUT','CASH_OUT_REVERSAL']}, status: 'POSTED', postedAt: {
             $gte: parsed.periodStart, $lt: new Date(Math.min(parsed.periodEndExclusive.getTime(), cutoff.getTime()))
         } } },
         { $sort: { postedAt: -1, _id: -1 } },
@@ -54,7 +55,7 @@ export function cashOutSummaryAllocationHistoryPipeline(leafIds, cap = CASH_OUT_
 
 export function cashOutSummaryReversePipeline(cap = CASH_OUT_SUMMARY_LIMITS.historyRows) {
     return [
-        { $match: { transactionType: 'CASH_OUT' } }, { $limit: cap + 1 }, parentLookup(),
+        { $match: { transactionType: {$in:['CASH_OUT','CASH_OUT_REVERSAL']} } }, { $limit: cap + 1 }, parentLookup(),
         { $project: { _id: 1, owner: '$allocationId', transactionId: 1, parents: 1 } }
     ];
 }
@@ -144,7 +145,10 @@ export class CashOutSummaryReadRepository {
             const summary = createCashOutSummary({ tree, parsed, cutoff, paymentAccount });
             const page = transactions ? createCashOutTransactionsPage(parsed, selection) : null;
             const accountIds = new Set(parsed.accountId === null ? [] : [parsed.accountId]);
-            await scan(this.transactions.aggregate(cashOutSummaryMonthlyPipeline(parsed, cutoff, this.limits.monthlyTransactions), aggregateOptions), 'monthly', transaction => {
+            const monthly=this.transactions.aggregate(cashOutSummaryMonthlyPipeline(parsed, cutoff, this.limits.monthlyTransactions), aggregateOptions);
+            const validatedMonthly=revisionReadRows(monthly,{database:this.database,session,context});
+            validatedMonthly.close=()=>monthly.close();
+            await scan(validatedMonthly, 'monthly', transaction => {
                 const row = summary.add(transaction);
                 page?.add(transaction, row);
                 accountIds.add(row.accountId);
@@ -173,6 +177,6 @@ export class CashOutSummaryReadRepository {
             context?.check();
             if (Buffer.byteLength(JSON.stringify(report), 'utf8') > this.limits.outputBytes) throw new CashOutSummaryLimitError();
             return report;
-        });
+        }).catch(error=>{if(error instanceof CashOutRevisionReadError&&error.code==='REVISION_DATA_INVALID')summaryInvalid();throw error;});
     }
 }

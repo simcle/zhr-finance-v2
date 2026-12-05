@@ -1,5 +1,5 @@
-import { READ_TRANSACTION_TYPE, cashInReporting } from '@zhr-finance/contracts';
-import { REVISION_FIELDS, revisionReadRows, assertReadRevisionValidated } from '../transactions/cash-in-revision-read.js';
+import { READ_TRANSACTION_TYPE, cashInReporting, cashOutReporting } from '@zhr-finance/contracts';
+import { REVISION_FIELDS, revisionReadRows, assertReadRevisionValidated } from '../transactions/transaction-revision-read.js';
 import { ObjectId } from 'mongodb';
 import { ACCOUNT_STATUS, ACCOUNT_TYPE, TRANSACTION_TYPE, isEnumValue } from '@zhr-finance/contracts';
 import { BalanceGuardRepository } from '../balances/balance-guard-repository.js';
@@ -56,7 +56,7 @@ export function buildDashboard({ accounts, physicalGuards, hierarchy, allocation
     }
     const activity = DASHBOARD_TYPES.map(type => ({ type, count: 0, amount: 0 }));
     const seen = new Set(), recent = [];
-    const ordinaryCashIn={amount:0,count:0},replacementCredits={amount:0,count:0};
+    const ordinaryCashIn={amount:0,count:0},replacementCredits={amount:0,count:0},ordinaryCashOut={amount:0,count:0},replacementDebits={amount:0,count:0};
     for (const t of transactions) {
         assertReadRevisionValidated(t);
         const key = id(t._id);
@@ -67,15 +67,17 @@ export function buildDashboard({ accounts, physicalGuards, hierarchy, allocation
             row.count = add(row.count, 1); row.amount = add(row.amount, t.amount);
             if(t.type==='CASH_IN'){const metric=t.correctionTransactionId?replacementCredits:ordinaryCashIn;
                 metric.amount=add(metric.amount,t.amount);metric.count=add(metric.count,1); }
+            if(t.type==='CASH_OUT'){const metric=t.correctionTransactionId?replacementDebits:ordinaryCashOut;metric.amount=add(metric.amount,t.amount);metric.count=add(metric.count,1);}
         }
-        recent.push({ id: key, transactionNo: t.transactionNo, type: t.type, status: 'POSTED', amount: t.amount, postedAt: t.postedAt.toISOString() });
+        recent.push({ ...(t.type==='CASH_OUT'&&t.correctionTransactionId?{correctionTransactionId:id(t.correctionTransactionId)}:{}),id: key, transactionNo: t.transactionNo, type: t.type, status: 'POSTED', amount: t.amount, postedAt: t.postedAt.toISOString() });
     }
     recent.sort((a, b) => b.postedAt.localeCompare(a.postedAt) || b.id.localeCompare(a.id));
     let cashIn;try{cashIn=cashInReporting({ordinaryCashIn,replacementCredits,
         reversalDebits:activity.find(row=>row.type==='CASH_IN_REVERSAL')});}catch{invalid();}
-    const net=BigInt(cashIn.netCashIn)-BigInt(activity.find(row=>row.type==='CASH_OUT').amount);
+    let cashOut;try{cashOut=cashOutReporting({ordinaryCashOut,replacementDebits,reversalCredits:activity.find(row=>row.type==='CASH_OUT_REVERSAL')});}catch{invalid();}
+    const net=BigInt(cashIn.netCashIn)-BigInt(cashOut.netCashOut);
     if(net < -BigInt(Number.MAX_SAFE_INTEGER)||net>BigInt(Number.MAX_SAFE_INTEGER))invalid();
-    return { ...cashIn,snapshotAt, month: period.month, periodStart: period.periodStart.toISOString(), periodEndExclusive: period.periodEndExclusive.toISOString(), timezone: period.timezone,
+    return { ...cashIn,...cashOut,snapshotAt, month: period.month, periodStart: period.periodStart.toISOString(), periodEndExclusive: period.periodEndExclusive.toISOString(), timezone: period.timezone,
         physicalTotal, allocationTotal, physicalAccounts, allocationLeaves, allocationGroups, activity,
         netExternalMovement: Number(net),
         recentTransactions: recent.slice(0, 10) };

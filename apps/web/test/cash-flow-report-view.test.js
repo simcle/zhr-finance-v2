@@ -42,3 +42,16 @@ test('negative period Net Cash In and separate reversal remain readable in chart
         assert.ok(v.root.querySelector('tbody tr').textContent.includes(formatRupiah(-10000000)));
     });
 });
+
+test('CO-03 negative net Cash Out renders a distinct credit bar, exact titles, daily values and text alternative',async()=>{
+    const {cashOutReporting}=await import('@zhr-finance/contracts'),data=cashFlowFixture('2026-11',true);
+    const co=cashOutReporting({ordinaryCashOut:{amount:0,count:0},replacementDebits:{amount:90,count:1},reversalCredits:{amount:100,count:1}});
+    Object.assign(data.totals,co,{cashOut:co.grossCashOut,netExternalMovement:10,transactionCount:2});
+    for(const row of data.daily)Object.assign(row,cashOutReporting({ordinaryCashOut:{amount:0,count:0}}));
+    Object.assign(data.daily[0],co,{cashOut:co.grossCashOut,netExternalMovement:10});
+    await view({read:async()=>data},async v=>{
+        assert.match(v.root.querySelector('.report-kpis').textContent,/Net Cash Out.*-Rp10/);
+        assert.match(v.root.querySelector('rect[fill="#0f766e"] title').textContent,/Cash Out Reversal Rp100/);
+        assert.match(v.root.querySelector('tbody tr').textContent,/Rp90.*Rp100.*-Rp10.*Rp10/);assert.ok(v.root.querySelector('table caption'));
+    });
+});

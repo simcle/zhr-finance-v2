@@ -15,7 +15,9 @@ import {
     normalizeAllocationBalanceMovement,
     applyAllocationBalanceMovement,
     normalizeAllocationReversalMovement,
-    applyAllocationReversalMovement
+    applyAllocationReversalMovement,
+    normalizeAllocationCashOutReversalMovement,
+    applyAllocationCashOutReversalMovement
 } from './allocation-balance-domain.js';
 
 import {
@@ -68,7 +70,7 @@ function validateAppliedMovement(movement, reversal = false) {
     let expected;
 
     try {
-        const command = (reversal ? normalizeAllocationReversalMovement : normalizeAllocationBalanceMovement)({
+        const command = (reversal === 'cashOut' ? normalizeAllocationCashOutReversalMovement : reversal ? normalizeAllocationReversalMovement : normalizeAllocationBalanceMovement)({
             allocationId: movement.allocationId,
             transactionId: movement.transactionId,
             transactionType: movement.transactionType,
@@ -77,7 +79,7 @@ function validateAppliedMovement(movement, reversal = false) {
             amount: movement.amount
         });
 
-        expected = (reversal ? applyAllocationReversalMovement : applyAllocationBalanceMovement)({
+        expected = (reversal === 'cashOut' ? applyAllocationCashOutReversalMovement : reversal ? applyAllocationReversalMovement : applyAllocationBalanceMovement)({
             movement: command,
             currentBalance: {
                 allocationId: command.allocationId,
@@ -156,6 +158,8 @@ export class AllocationLedgerRepository {
     async append(input) { return this.#append(input, false); }
 
     async appendReversal(input) { return this.#append(input, true); }
+
+    async appendCashOutReversal(input) { return this.#append(input, 'cashOut'); }
 
     async #append({ movement, actorId, session }, reversal) {
         requireAllocationTransactionSession(session);
@@ -261,12 +265,12 @@ export class AllocationLedgerRepository {
             }
 
             let applied;
-            if (entry.transactionType === 'CASH_IN_REVERSAL') {
+            if (['CASH_IN_REVERSAL','CASH_OUT_REVERSAL'].includes(entry.transactionType)) {
                 // Read reconciliation only. append() still uses its original
                 // posting validator, which deliberately rejects reversal writes.
                 try {
                     validateRevisionLedger(entry);
-                    if (entry.direction !== 'OUT') throw new Error('Invalid reversal direction');
+                    if (entry.direction !== (entry.transactionType==='CASH_OUT_REVERSAL'?'IN':'OUT')) throw new Error('Invalid reversal direction');
                     applied = entry;
                 } catch { throw new AllocationLedgerConflictError('Invalid reversal ledger balance transition'); }
             } else {

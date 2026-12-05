@@ -129,7 +129,8 @@ function normalizeMovement(input, reversal) {
     if (
         !ALLOWED_TRANSACTION_TYPES.has(
             input.transactionType
-        ) && !(reversal && input.transactionType === 'CASH_IN_REVERSAL')
+        ) && !(reversal === true && input.transactionType === 'CASH_IN_REVERSAL')
+        && !(reversal === 'cashOut' && input.transactionType === 'CASH_OUT_REVERSAL')
     ) {
         invalid('Unsupported allocation transaction type');
     }
@@ -242,6 +243,18 @@ export function normalizeAllocationReversalMovement(input) {
 
 export function applyAllocationReversalMovement({ movement, currentBalance = null, node }) {
     return calculateAllocationTransition(normalizeAllocationReversalMovement(movement), currentBalance, node);
+}
+
+// Dedicated Cash Out compensation. Neither ordinary nor Cash In paths accept it.
+export function normalizeAllocationCashOutReversalMovement(input) {
+    if (!isPlainObject(input) || input.transactionType !== 'CASH_OUT_REVERSAL' || input.direction !== 'IN' || input.entryNo !== 1 ||
+        Reflect.ownKeys(input).some(key => !MOVEMENT_FIELDS.has(key) || !Object.getOwnPropertyDescriptor(input,key).enumerable ||
+            !Object.hasOwn(Object.getOwnPropertyDescriptor(input,key),'value'))) invalid('Only validated CASH_OUT_REVERSAL IN is supported');
+    return normalizeMovement(input, 'cashOut');
+}
+export function applyAllocationCashOutReversalMovement({movement,currentBalance=null,node}) {
+    if (currentBalance === null) conflict('Cash Out reversal requires an existing allocation guard');
+    return calculateAllocationTransition(normalizeAllocationCashOutReversalMovement(movement),currentBalance,node);
 }
 
 function calculateAllocationTransition(command, currentBalance, node) {

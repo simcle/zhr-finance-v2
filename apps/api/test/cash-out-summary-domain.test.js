@@ -1,3 +1,4 @@
+import { cashOutReporting } from '@zhr-finance/contracts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Decimal128 } from 'mongodb';
@@ -16,7 +17,7 @@ function build(f = cashOutSummaryFixture(), query = { month: '2026-11' }, cutoff
 }
 
 test('Posted Cash Out is counted once, with distinct transaction/Allocation-entry concepts', () => {
-    const r = build(); assert.deepEqual(r.totals, { totalCashOut: 1000, uniqueTransactionCount: 4, allocationEntryCount: 4 });
+    const r = build(); assert.deepEqual(r.totals, { ...cashOutReporting({ordinaryCashOut:{amount:1000,count:4}}),reversalTransactionCount:0,activityTransactionCount:4,totalCashOut: 1000, uniqueTransactionCount: 4, allocationEntryCount: 4 });
     assert.equal(r.nodes.filter(n => n.nodeKind === 'LEAF').reduce((s, n) => s + n.totalCashOut, 0), 1000);
     assert.equal(r.nodes.filter(n => n.nodeKind === 'GROUP').reduce((s, n) => s + n.totalCashOut, 0), 1600);
     assert.deepEqual(r.chartNodeIds, [oid(1), oid(6)].map(String));
@@ -55,7 +56,7 @@ test('Cash In, Book Transfer, Reallocation, VOIDED and draft parents contribute 
 });
 test('Empty valid period/hierarchy uses zero counts and null percentages, not invented data', () => {
     const f = cashOutSummaryFixture(); const r = build(f, { month: '2025-01' });
-    assert.deepEqual(r.totals, { totalCashOut: 0, uniqueTransactionCount: 0, allocationEntryCount: 0 });
+    assert.deepEqual(r.totals, { ...cashOutReporting({ordinaryCashOut:{amount:0,count:0}}),reversalTransactionCount:0,activityTransactionCount:0,totalCashOut: 0, uniqueTransactionCount: 0, allocationEntryCount: 0 });
     assert.ok(r.nodes.every(n => n.totalCashOut === 0 && n.shareOfFilteredTotalBps === null));
     f.allocations = []; f.transactions = []; const empty = build(f);
     assert.deepEqual(empty.nodes, []); assert.deepEqual(empty.chartNodeIds, []); assert.deepEqual(publicCashOutSummary(empty, { month: '2026-11' }), empty);

@@ -1,4 +1,4 @@
-import { publicCashInReporting, publicMovementRevisionFields, CASH_IN_REPORTING_FIELDS } from './cash-in-reporting-read.js';
+import { publicCashOutReporting, publicCashInReporting, publicMovementRevisionFields, CASH_IN_REPORTING_FIELDS } from './transaction-reporting-read.js';
 import {parseCashFlowQuery} from './cash-flow-read-repository.js';
 import {parseAccountBalanceQuery} from './account-balance-read-repository.js';
 import {parseAccountMovementQuery} from './account-movement-read-repository.js';
@@ -13,7 +13,7 @@ import {CASH_OUT_SUMMARY_EXPORT_COLUMNS,cashOutSummaryExportRecords} from './cas
 const column=(key,type='text',nullable=false)=>({key,type,nullable});
 const movementColumns=counterparty=>['postedAt','postedAtWib','transactionId','transactionNo','type','direction',...['amount','sequence','balanceBefore','balanceAfter'].map(key=>column(key,'integer')),counterparty,...['category','resolutionState','reversesTransactionId','replacementTransactionId','correctionTransactionId','compensationTransactionId','operation','reason'].map(key=>column(key,'text',true))].map(value=>typeof value==='string'?column(value,'text',value===counterparty):value);
 export const EXPORT_SCHEMAS=Object.freeze({
-    'cash-flow':[column('date'),...['cashIn.amount','cashIn.count','cashOut.amount','cashOut.count','netExternalMovement',...['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'].flatMap(key=>[key+'.amount',key+'.count']),'netCashIn'].map(key=>column(key,'integer'))],
+    'cash-flow':[column('date'),...['cashIn.amount','cashIn.count','cashOut.amount','cashOut.count','netExternalMovement',...['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'].flatMap(key=>[key+'.amount',key+'.count']),'netCashIn',...['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'].flatMap(key=>[key+'.amount',key+'.count']),'netCashOut'].map(key=>column(key,'integer'))],
     'account-balances':['accountId','code','name','type','status',column('balance','integer')].map(value=>typeof value==='string'?column(value):value),
     'account-movements':movementColumns('counterpartyAccountId'),
     allocations:['allocationId',column('parentId','text',true),column('depth','integer'),'nodeKind','name','status',column('leafBalanceRupiah','integer',true),column('groupRollupRupiah','integer',true)].map(value=>typeof value==='string'?column(value):value),
@@ -46,7 +46,7 @@ export function exportRecords(report,data,generatedAt,context,query) {
     if(report==='cash-out-summary')return cashOutSummaryExportRecords(data,generatedAt,context,query);
     if(report==='cash-flow')data=publicCashFlow(data);
     if(report==='allocations')data=publicAllocationReport(data);
-    const metadata=[text('schemaVersion',['cash-flow','account-movements','allocation-movements'].includes(report)?'2':CSV_SCHEMA_VERSION),text('reportName',report),text('exportGeneratedAt',generatedAt),text('timezone','Asia/Jakarta'),text('currency','IDR')];
+    const metadata=[text('schemaVersion',['cash-flow','account-movements','allocation-movements'].includes(report)?'3':CSV_SCHEMA_VERSION),text('reportName',report),text('exportGeneratedAt',generatedAt),text('timezone','Asia/Jakarta'),text('currency','IDR')];
     const sourceMetadata=report==='cash-flow'?['month','periodStart','periodEndExclusive','cutoffExclusive','dateBasis','status']:['account-balances','allocations'].includes(report)?['snapshotAt']:['month','periodStart','periodEndExclusive','cutoffExclusive','snapshotAt','dateBasis','status','metadataBasis'];
     for(const key of sourceMetadata)metadata.push(text(key,data[key]));
     for(const entity of report==='account-movements'?['account']:report==='allocation-movements'?['allocation']:[])for(const [key,value] of Object.entries(data[entity])){
@@ -57,9 +57,10 @@ export function exportRecords(report,data,generatedAt,context,query) {
     if(report==='cash-flow'){
         summary=['cashIn','cashOut','bookTransfer','allocationReallocation'].flatMap(key=>metric('totals.'+key,data.totals[key]));
         summary.push(...['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'].flatMap(key=>metric('totals.'+key,data.totals[key])),integer('totals.netCashIn',data.totals.netCashIn));
+        summary.push(...['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'].flatMap(key=>metric('totals.'+key,data.totals[key])),integer('totals.netCashOut',data.totals.netCashOut));
         summary.push(integer('totals.netExternalMovement',data.totals.netExternalMovement),integer('totals.transactionCount',data.totals.transactionCount));
         if(data.daily.length>31)throw new ReportExportError('EXPORT_TOO_LARGE');
-        details=data.daily.map(row=>({date:row.date,'cashIn.amount':row.cashIn.amount,'cashIn.count':row.cashIn.count,'cashOut.amount':row.cashOut.amount,'cashOut.count':row.cashOut.count,netExternalMovement:row.netExternalMovement,...Object.fromEntries(['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'].flatMap(key=>[[key+'.amount',row[key].amount],[key+'.count',row[key].count]])),netCashIn:row.netCashIn}));
+        details=data.daily.map(row=>({date:row.date,'cashIn.amount':row.cashIn.amount,'cashIn.count':row.cashIn.count,'cashOut.amount':row.cashOut.amount,'cashOut.count':row.cashOut.count,netExternalMovement:row.netExternalMovement,...Object.fromEntries(['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'].flatMap(key=>[[key+'.amount',row[key].amount],[key+'.count',row[key].count]])),netCashIn:row.netCashIn,...Object.fromEntries(['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'].flatMap(key=>[[key+'.amount',row[key].amount],[key+'.count',row[key].count]])),netCashOut:row.netCashOut}));
     }else if(report==='account-balances'){
         metadata.push(text('metadataBasis','current'));
         for(const key of filters[report])metadata.push(text('appliedFilters.'+key,data.appliedFilters[key]));
@@ -73,8 +74,10 @@ export function exportRecords(report,data,generatedAt,context,query) {
         const allocation=report==='allocation-movements';
         const keys=allocation?['cashIn','cashOut','reallocationIn','reallocationOut']:['externalCashIn','externalCashOut','transferIn','transferOut'];
         const cashIn=publicCashInReporting(data.totals,allocation?data.totals.cashIn:data.totals.externalCashIn);
+        const cashOut=publicCashOutReporting(data.totals,allocation?data.totals.cashOut:data.totals.externalCashOut);
         summary=keys.flatMap(key=>metric('totals.'+key,data.totals[key]));
         summary.push(...['ordinaryCashIn','replacementCredits','grossCashIn','reversalDebits'].flatMap(key=>metric('totals.'+key,cashIn[key])),integer('totals.netCashIn',cashIn.netCashIn));
+        summary.push(...['ordinaryCashOut','replacementDebits','grossCashOut','reversalCredits'].flatMap(key=>metric('totals.'+key,cashOut[key])),integer('totals.netCashOut',cashOut.netCashOut));
         for(const key of allocation?['netExternalAllocation','netAllocationMovement','movementCount','transactionCount']:['netExternalMovement','netAccountMovement','transactionCount'])summary.push(integer('totals.'+key,data.totals[key]));
         details=data.rows.map(row=>{context.check();return{...row,...Object.fromEntries(['category','resolutionState','reversesTransactionId','replacementTransactionId','correctionTransactionId','compensationTransactionId','operation','reason'].map(key=>[key,row[key]??null])),...publicMovementRevisionFields(row),postedAtWib:wib(row.postedAt)};});
     }

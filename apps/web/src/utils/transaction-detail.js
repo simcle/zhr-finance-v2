@@ -46,6 +46,7 @@ export function transactionReferenceFields(transaction) {
                 }
             ];
 
+        case TRANSACTION_TYPE.CASH_OUT_REVERSAL:
         case TRANSACTION_TYPE.CASH_OUT:
             return [
                 {
