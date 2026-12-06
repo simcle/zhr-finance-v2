@@ -1,5 +1,7 @@
 # Cash Out revision — CO-06 final functional acceptance
 
+**Production closure update — 6 December 2026 (WIB): CO-01 through CO-08 CLOSED; ZHR-FIN-FEATURE-002 CLOSED / DEPLOYED / PRODUCTION ACCEPTED, with documented exceptions.** Based on operator-supplied evidence and developer confirmation of 15/15 grouped production checks. Backup/restore: **SKIPPED — USER APPROVED** for FEATURE-002, not PASS. The agent did not access production. Earlier stage-local pending statuses and runbooks below are preserved as historical records; the [production closure addendum](#production-closure--co-08-and-zhr-fin-feature-002-closed) records the final outcome. Production remains deployed at `42529c220fcea43b37c2228b48281e5454b1e2cf`; this documentation-only change requires no deployment.
+
 ## Final developer acceptance and release verification — 5 December 2026 (WIB)
 
 **Manual functional acceptance: PASS. Manual visual acceptance: PASS. Developer-confirmed grouped checks: 20/20 PASS. CO-05, CO-06 and CO-07: CLOSED.** These are the developer's explicit manual acceptance results, not independently automated visual observations. The automated browser connector remained unavailable; no screenshots or automated browser evidence are asserted. The original detailed CO-07 checklist has 25 individual steps; the developer's 20 grouped checks are a separate acceptance grouping, not a rewritten test count.
@@ -297,3 +299,164 @@ No release-blocking financial integrity or security defect was demonstrated in t
 CO07 review must complete actual manual visual acceptance, final diff/protected-scope/evidence review and explicit release approval before commit/push. Deployment/writer activation, backup/restore verification, exact existing unique partial index readiness and reader-compatible recovery after new persisted types require their own operational approval. **No CO07 work, commit, push, production access, deployment or production writer activation occurred.**
 
 Final Git: branch main, unchanged baseline HEAD, 58 modified / 38 untracked, 96 pending files including earlier approved phases, nothing staged.
+
+## Production closure — CO-08 and ZHR-FIN-FEATURE-002 CLOSED
+
+**Closure date: 6 December 2026 (WIB). Final feature status: ZHR-FIN-FEATURE-002 — CLOSED / DEPLOYED / PRODUCTION ACCEPTED, with the explicit exceptions below.** The developer confirms successful production deployment, controlled writer activation and all 15 grouped production functional acceptance items. This record attributes terminal observations to the operator-supplied evidence and functional results to developer confirmation. The documentation agent did not access the production VPS, MongoDB, application URL or live logs, execute deployment/activation, or independently verify financial posting.
+
+Earlier design contracts, approved exceptions/fixes, release preparation, detailed checklists and financial evidence above remain historical records. This addendum supersedes their then-pending deployment/index/activation status; it does not rewrite historical evidence or convert unresolved performance/durability/backup verification into PASS. No additional deployment is required for this documentation-only commit.
+
+### Reported production baseline and release identity
+
+- Server: `ZHRLEATHER`; application directory `/srv/zhr-finance`; URL [https://finance.zhrleather.com](https://finance.zhrleather.com).
+- Branch `main`; previous deployed HEAD `68a09df8d0bf26233ee2d11381435721fe14cd86`.
+- Reported current deployed implementation: **`42529c220fcea43b37c2228b48281e5454b1e2cf`**, working tree clean.
+- Systemd application service `zhr-finance`; service user/group `zahirkulitgarut`; MongoDB service `mongod`; database `zhr_finance_v2`; Nginx active.
+- Private `.env` permissions `600`; approximately 52 GB available disk space; existing Cash In writer enabled; API health OK/database readiness ready and existing index readiness verified before deployment, per operator evidence.
+- Two commits deployed: `32e91cc` (Cash In production-closure documentation) and `42529c2` (Cash Out Reversal & Correction).
+- Release `42529c2` message `feat(transactions): add cash out reversal and correction`, parent `32e91cc1aa77df055c70485d61c9a07e39f02d6e`, **97 files, +5,677/−210**.
+- Combined deployment from `68a09df` through `42529c2`: **99 files, +5,845/−229**. Local Git history confirms these two diff inventories; production execution itself is supplied evidence.
+
+### CO-08 stage acceptance and evidence classification
+
+| Stage | Recorded status | Evidence and qualification |
+| --- | --- | --- |
+| CO-08A Pre-deployment Verification | PASS | Operator-supplied terminal evidence; baseline, clean working tree, active services, health/readiness, permissions, disk and index readiness reported above |
+| CO-08B Backup and Restore Decision | **SKIPPED — USER APPROVED** | Developer explicitly declined a FEATURE-002 database backup; release-specific waiver, not backup/restore PASS |
+| CO-08C Reader-compatible Deployment | PASS | Operator-supplied terminal evidence; deployment 6 December 2026 at 08:56:00 WIB, CI enabled/CO disabled |
+| CO-08D Index Readiness and Reader Compatibility | Index/configuration PASS; functional reader compatibility PASS — DEVELOPER CONFIRMED | Exact read-only check output and initial flag configuration supplied; reader compatibility confirmed through final grouped acceptance; separate pre-activation browser evidence was not independently supplied |
+| CO-08E Controlled Writer Activation | PASS | Operator-supplied terminal evidence; activation 6 December 2026 at 08:58:45 WIB, both writers enabled |
+| CO-08F Production Functional Acceptance | **PASS — DEVELOPER CONFIRMED**, 15/15 grouped items | Manual developer confirmation; no independent transaction-level posting/reconciliation evidence supplied |
+
+**Backup exception:** this is a new, explicit FEATURE-002-specific owner decision, not an automatic carry-over of FEATURE-001's waiver. No verified backup, successful restore, backup hash or recovery point is claimed. The production database is not described as empty. Deployment without a verified database backup retains recovery and data-loss risk; verified backup/restore remains operational backlog. The earlier recommended backup/restore procedure is retained for future separately authorized work.
+
+### Reported reader-compatible deployment — CO-08C
+
+Timestamp **2026-12-06 08:56:00 WIB (UTC+07:00)**. Deployed HEAD `42529c220fcea43b37c2228b48281e5454b1e2cf`; working tree clean; systemd active/running; initial PID **16997**; API listener **127.0.0.1:3000**. Local and public HTTPS health OK and readiness ready. Supplied observations: memory **40.4 MB**, memory peak **53.8 MB**, no startup errors visible in supplied logs.
+
+Initial and post-deployment verified configuration:
+
+```dotenv
+CASH_IN_REVISION_WRITES_ENABLED=true
+CASH_OUT_REVISION_WRITES_ENABLED=false
+```
+
+These are point-in-time supplied startup observations, not independently sampled current health, sustained load, capacity or production performance acceptance. No pre-activation screenshots or automated browser evidence were supplied or fabricated.
+
+### Reported exact index readiness check — CO-08D
+
+The operator reports successful execution on the verified production checkout:
+
+```bash
+cd /srv/zhr-finance
+sudo -u zahirkulitgarut \
+  env -u MONGODB_URI -u MONGODB_DATABASE -u NODE_OPTIONS \
+  node --env-file=/srv/zhr-finance/.env \
+  apps/api/scripts/cash-in-revision-indexes.mjs \
+  --check zhr_finance_v2
+```
+
+Actual output supplied by the operator:
+
+```text
+Cash In revision index readiness verified.
+```
+
+As established in the approved release review, the existing checker covers all ten exact shared index specifications, including `uq_cash_in_revision_source` and `uq_cash_in_revision_replacement`. **No additional index provisioning, renaming or duplicate relationship indexes were required.** This records a completed operator read-only check; the agent did not execute it. Index readiness and verified flag configuration are distinct from final developer-confirmed reader compatibility. A separate pre-activation browser result is not asserted. Source defaults and readiness enforcement remain unchanged.
+
+### Reported controlled writer activation — CO-08E
+
+Timestamp **2026-12-06 08:58:45 WIB (UTC+07:00)**. Operator evidence reports successful systemd restart, new PID **17074**, API listener **127.0.0.1:3000**, active/running service, local and public HTTPS health OK/readiness ready. Supplied memory **54.6 MB**, peak **55.2 MB**; no startup errors visible in supplied logs. No additional build or index provisioning was required for activation.
+
+Final reported production configuration:
+
+```dotenv
+CASH_IN_REVISION_WRITES_ENABLED=true
+CASH_OUT_REVISION_WRITES_ENABLED=true
+```
+
+Production activation is an operator-completed event, not authorization for this agent to toggle either writer or redeploy. Application source defaults still leave the new writer disabled unless explicitly configured; the flags remain independent.
+
+### Developer-confirmed production functional acceptance — CO-08F
+
+**PASS — DEVELOPER CONFIRMED: 15/15 grouped production checklist items.**
+
+1. Login and Dashboard.
+2. Transaction History.
+3. Cash Out Transaction Detail.
+4. Correct Transaction action.
+5. Reverse Transaction action.
+6. Correction Preview.
+7. Reversal Preview.
+8. Correction/Reversal posting where a legitimate business transaction required revision.
+9. Physical Account Balance.
+10. Allocation Balance.
+11. Existing Cash In Reversal & Correction.
+12. Net Cash In and Net Cash Out.
+13. Cash Flow Report.
+14. Cash Out Summary.
+15. CSV Export.
+
+These were confirmed manually by the developer. Actual production financial posting was conditional on legitimate business need. **No individual committed production transaction IDs, ledger records or financial reconciliation evidence were supplied for independent review.** The grouped confirmation does not establish that an actual production reversal/correction was committed. No transaction details, amounts, screenshots, ledger evidence or automated production browser verification are invented. The prior automated browser connector remained unavailable; no new browser inspection was performed for this documentation-only closure.
+
+### Preserved acceptance evidence — carried forward, not rerun
+
+| Evidence | Previously verified result |
+| --- | --- |
+| Workspace regression | 5,718 PASS: API 3,561, frontend 2,135, mounted DOM 1, contracts 21; failures/skips 0 |
+| Synthetic financial acceptance categories | 17/17 PASS |
+| Local developer manual functional and visual acceptance | 20/20 grouped checks PASS; original detailed 25-step checklist retained separately |
+| Production manual functional checklist | 15/15 grouped items, developer confirmed |
+| Syntax / workspace build | 83/83 PASS / PASS |
+| Protected scope against CO-06 baseline | Backend 97/97; contracts 8/8 unchanged |
+| CO-07 local HTTP/report/CSV | 36 PASS |
+| Owned synthetic environment cleanup and final financial reconciliation | PASS; previous cleanup hashes/results retained above |
+
+Earlier isolated integration evidence and approved CO-02-A01/CO-06 defect-fix evidence remain unchanged. Suites overlap; these counts do not represent unique cases. No application tests, build, fixtures, financial operations or production checks were rerun during this documentation-only task. Only the documentation scope and Git whitespace checks were freshly verified.
+
+### Feature closure matrix
+
+| Phase | Final status |
+| --- | --- |
+| CO-01 | CLOSED |
+| CO-02 | CLOSED |
+| CO-03 | CLOSED |
+| CO-04 | CLOSED |
+| CO-05 | CLOSED |
+| CO-06 | CLOSED |
+| CO-07 | CLOSED |
+| CO-08 | CLOSED, with explicit backup/performance/durability exceptions |
+
+### Unresolved operational limitations and reader-compatible recovery
+
+- Verified production backup and restore remain outstanding; **CO-08B SKIPPED — USER APPROVED**, not PASS.
+- Production performance acceptance remains unverified/not accepted. The short reported startup-memory observations are not load evidence.
+- Natural MongoDB failover and actual process-crash durability remain unverified.
+- Cash Out near-limit graph validation may be expensive: prior single synthetic terminal commit approximately **3.77 seconds**, not a production timing or SLA.
+- Existing Cash In chain-limit generic error behavior remains backlog.
+- Same-tab/sessionStorage recovery limitations remain; no cross-device durable recovery claim.
+- Existing Vite application-chunk warning approximately **592.41 kB**; no bundle optimization here.
+
+Emergency CO-only disable must preserve CI availability:
+
+```dotenv
+CASH_IN_REVISION_WRITES_ENABLED=true
+CASH_OUT_REVISION_WRITES_ENABLED=false
+```
+
+After a separately authorized private configuration change, restart **only** `zhr-finance`, verify local and public health/readiness, and verify independent capability state/continued CI availability. Do not restart unrelated services or weaken readiness enforcement. The earlier detailed operational runbook remains applicable to authorized future recovery; it was not executed by the agent.
+
+Future emergency procedure only, not executed during this closure:
+
+```bash
+sudo systemctl restart zhr-finance
+sudo systemctl is-active zhr-finance
+curl --fail --silent --show-error http://127.0.0.1:3000/health
+curl --fail --silent --show-error http://127.0.0.1:3000/ready
+curl --fail --silent --show-error https://finance.zhrleather.com/health
+curl --fail --silent --show-error https://finance.zhrleather.com/ready
+```
+
+Once `CASH_OUT_REVERSAL` or linked Cash Out replacement records exist, recovery must retain compatible readers even with the CO writer disabled. Do not recommend pre-CO incompatible rollback, transaction deletion, manual ledger/balance repair, or blind restoration of stale backups over later legitimate transactions. Preserve append-only financial records, unresolved intent/key identity and separately authorized reconciled recovery.
+
+This closure modifies **only the two approved acceptance documents**. No application, tests, dependencies, infrastructure, production environment configuration or financial data were changed. Production remains reported at implementation commit **`42529c220fcea43b37c2228b48281e5454b1e2cf`**. The subsequent documentation-only commit and push do not advance the deployed application and require no production redeployment. **CO-08 CLOSED; ZHR-FIN-FEATURE-002 CLOSED / DEPLOYED / PRODUCTION ACCEPTED, with documented exceptions.**
