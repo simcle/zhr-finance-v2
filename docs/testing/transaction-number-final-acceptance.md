@@ -1,5 +1,11 @@
 # FEATURE-003 / TN-05A — final automated acceptance and manual handoff
 
+**TN-06C final status — 7 December 2026 (WIB): FEATURE-003 CLOSED — PRODUCTION
+DEPLOYED & DEVELOPER ACCEPTED, with the documented exceptions.** The production
+closure addendum at the end supersedes earlier pending deployment/acceptance
+statuses. Historical preparation and synthetic acceptance evidence remain intact.
+
+
 **Current update — TN-05C / TN-06A, 7 December 2026:** TN-05B manual acceptance
 is PASS by explicit developer confirmation; TN-05C reconciliation and cleanup are
 CLOSED. Fresh release verification is PASS. The addendum below supersedes the
@@ -688,3 +694,210 @@ options. Do not reset/reconstruct counters or renumber history.
 limitations. TN-06A is limited to release documentation/commit/push. READY FOR
 TN-06B PRODUCTION DEPLOYMENT, subject to its explicit operational gates. No production
 access, initialization, deployment, writer activation or production recovery here.**
+
+
+## TN-06C — production acceptance and final feature closure
+
+Closure date: **7 December 2026, WIB**. Final status:
+**ZHR-FIN-FEATURE-003 — CLOSED — PRODUCTION DEPLOYED & DEVELOPER ACCEPTED**,
+with the backup, security, performance, durability and coverage exceptions below.
+TN-01 through TN-05C and TN-06A are CLOSED; TN-06B is SUCCESS based on the supplied
+operator deployment evidence; TN-06C is CLOSED based on developer-confirmed PASS.
+This addendum supersedes earlier pending production gates without rewriting their
+historical evidence or converting remaining unverified conditions into PASS.
+
+### Evidence attribution and verified documentation baseline
+
+The developer explicitly supplied production deployment results and confirmed all
+10 production acceptance items PASS. Deployment facts below are **OPERATOR-REPORTED**;
+checklist results are **DEVELOPER-CONFIRMED**. The documentation agent verified only
+local Git, actual origin/main, documentation scope and protected file hashes.
+It did not access the production host, application URL, MongoDB, live logs or
+production financial records, run posting, initialize counters or deploy.
+
+Verified local baseline: main, clean working tree, HEAD and actual remote main
+`428b660f7e7bec23931a52e0702a77de9db51edd`, message
+`feat(transactions): standardize transaction numbers`.
+All 543 tracked-file SHA-256 hashes were captured before this documentation task.
+Only the two authorized Markdown documents may change; the other 541 tracked
+files, including all implementation, tests, dependencies, configuration and prior
+structured acceptance evidence, remain byte-identical.
+
+### Operator-reported production deployment
+
+| Item | Supplied production result |
+| --- | --- |
+| Deployment date |7 December 2026, WIB|
+| Host / checkout |ZHRLEATHER / `/srv/zhr-finance`|
+| Application URL |https://finance.zhrleather.com|
+| Systemd service |`zhr-finance`|
+| Runtime user and group |`zahirkulitgarut`|
+| Node.js / npm |v24.23.0 / 11.21.3|
+| Database / replica set / primary |`zhr_finance_v2` / `rs0` / `localhost:27017`|
+| Existing unique transaction-number index |Verified; no additional financial transaction index created|
+| Available storage before startup |Approximately 52 GB; not a capacity/performance certification|
+| Previous application release |`42529c220fcea43b37c2228b48281e5454b1e2cf`|
+| New deployed application release |`428b660f7e7bec23931a52e0702a77de9db51edd`|
+| Git update / working tree |Fast-forward pull / clean|
+| Installation and build |`npm ci` and workspace build PASS|
+| Service stopped |2026-12-07 16:43:59 WIB|
+| Service started |2026-12-07 16:51:44 WIB|
+| API listening |2026-12-07 16:51:45 WIB|
+| Stop-to-start interval |7 minutes 45 seconds; not a measured end-user availability SLA|
+| API PID at startup |22498; point-in-time reported identity|
+
+Reported compatible frontend assets:
+`assets/index-CFe9PkIO.js` and `assets/index-Dydemlhn.css`.
+Localhost `/health`, localhost `/ready`, HTTPS `/health` and HTTPS `/ready` all
+passed according to the submitted evidence. Observed response bodies were:
+
+```json
+{"status":"ok","service":"zhr-finance-v2-api"}
+```
+
+```json
+{"status":"ok","database":"ready"}
+```
+
+The submitted startup log excerpt showed successful API listening with no startup
+error observed. This is not independent log inspection, proof of sustained health,
+all-namespace readiness, load acceptance or crash durability.
+
+### FEATURE-003-specific backup decision
+
+**SKIPPED — OWNER EXPLICITLY APPROVED FOR FEATURE-003.** The owner approved skipping
+the database backup for this release. No backup or restore acceptance, backup hash,
+verified recovery point or successful restore is claimed. Previous feature waivers
+are not the basis of this decision, and this waiver must not carry into future
+releases. Backup/restore verification remains backlog. Operating without a verified
+release backup retains recovery/data-loss risk; a future restore must preserve a
+consistent financial-plus-counter recovery point and reconcile later legitimate
+commits, never restore counters separately or blindly overwrite newer activity.
+
+### Interactive counter initialization and actual-day assessment
+
+Operator reports successful interactive initialization against the exact approved
+DB `zhr_finance_v2`, including typing the required exact database confirmation.
+Both initialization and subsequent read-only prerequisite check returned:
+
+```text
+Transaction number counter prerequisites verified.
+```
+
+No historical renumbering or migration was performed. No additional financial
+transaction index was created. This records operator execution of the existing
+explicit tool; no request/startup auto-provisioning or counter reconstruction is
+introduced, and the documentation agent did not run production initialization.
+
+Read-only transition-day assessment:
+
+- Actual assessment timestamp: **2026-12-07T09:49:45.141Z**
+  (16:49:45.141 WIB, inside the reported service stop/start window).
+- Actual WIB posting day: **2026-12-07**.
+- Result: **ELIGIBLE_IN_THIS_READ_SCOPE_ONLY**.
+
+| Transaction namespace | State | Returned | Inspected | Inspected legacy |
+| --- | --- | ---: | ---: | ---: |
+| CASH_IN |FIRST_ELIGIBLE|0|0|0|
+| CASH_OUT |FIRST_ELIGIBLE|0|0|0|
+| BOOK_TRANSFER |FIRST_ELIGIBLE|0|0|0|
+| ALLOCATION_REALLOCATION |FIRST_ELIGIBLE|0|0|0|
+| CASH_IN_REVERSAL |FIRST_ELIGIBLE|0|0|0|
+| CASH_OUT_REVERSAL |FIRST_ELIGIBLE|0|0|0|
+
+These are operator-reported bounded read-scope observations, not a complete audit
+of historical references or financial data, a financial reservation, or a promise
+of continued issuance. In particular, a new RA namespace does not audit historical
+AR references outside that probe range. No production transaction numbers, amounts
+or post-commit fingerprints were supplied separately to extend these observations.
+
+### Production checklist — 10/10 DEVELOPER-CONFIRMED PASS
+
+| Item | Acceptance |
+| --- | --- |
+| 1. Compatible frontend reload |DEVELOPER-CONFIRMED PASS|
+| 2. Login and Dashboard |DEVELOPER-CONFIRMED PASS|
+| 3. Physical and Allocation balance verification |DEVELOPER-CONFIRMED PASS|
+| 4. Transaction History |DEVELOPER-CONFIRMED PASS|
+| 5. Legacy Transaction Detail |DEVELOPER-CONFIRMED PASS|
+| 6. Cash In Revision capability |DEVELOPER-CONFIRMED PASS|
+| 7. Cash Out Revision capability |DEVELOPER-CONFIRMED PASS|
+| 8. Legitimate financial posting |DEVELOPER-CONFIRMED PASS|
+| 9. New transaction number format |DEVELOPER-CONFIRMED PASS|
+| 10. Balance and ledger verification after posting |DEVELOPER-CONFIRMED PASS|
+
+Exact committed production references, financial amounts, screenshots and
+post-commit DB fingerprints were not separately supplied. No independent production
+mutation verification is claimed. Synthetic transaction IDs/references and ledger
+reconciliation earlier in this document remain local synthetic evidence and must
+not be presented as production posting evidence. No additional production access
+was used to manufacture missing evidence.
+
+### Final numbering contract and preserved acceptance
+
+Implemented format: **PREFIX-YYYYMMDD-NNNNNN**; supported prefixes
+**CI, CO, BT, RA, CIR, COR**. Daily independent WIB namespaces, sequence
+**000001–999999**, atomic counter allocation and global transaction-number
+uniqueness remain authoritative. Ordinary/replacement CI share the CI counter;
+ordinary/replacement CO share CO. Full reversal consumes one number; correction
+consumes exactly two. Committed references remain immutable. No historical
+renumbering, UUID fallback, new-key recovery or financial formula change.
+Same-key recovery and the approved amendments remain intact:
+
+- A01: only definitively aborted candidate numbers may change; stable identities,
+  internal key/time and committed references remain protected.
+- A02: authoritative same-actor/key replay precedes fresh allocation within the
+  transaction; no duplicate financial posting or new sequence for committed replay.
+- A03: approved bounded raw-candidate probe and fail-closed indeterminate result,
+  not an unbounded historical scan or automatic repair.
+
+Release verification remains the existing **6,252 workspace PASS** and
+**539 actual MongoDB/HTTP PASS across four suites: 172/129/181/57**. Suites may
+exercise overlapping scenarios; explicit integration totals include parent tests.
+These are prior release acceptance results, not fresh tests or production tests
+run during this documentation-only closure. Builds, financial integrity evidence,
+manual acceptance attribution, EOF-only cleanup disclosures, protected hashes and
+standalone-harness limitations above remain preserved. No application regression,
+build, integration setup, dependency installation or npm audit fix was run here.
+
+### Remaining backlog and recovery boundary
+
+- **cross-spawn dependency security update:** the production npm audit reportedly
+  found one critical cross-spawn vulnerability covering three Windows-specific
+  advisories: `GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh` and
+  `GHSA-w3gc-668g-rf8f`. The deployment review treated them as non-blocking for the
+  Linux production host. This is attributed review evidence, not independent
+  advisory validation, a patched-dependency claim or overall security certification.
+  No dependency/lockfile change or `npm audit fix` occurred.
+- Vite application chunk warning **595.24 kB** remains; no bundle optimization.
+- Cash In chain-limit generic error handling remains backlog.
+- Backup and restore verification remains unverified despite the release-specific
+  waiver; no acceptance is inferred.
+- Production performance benchmark/acceptance remains **BLOCKED / UNVERIFIED**.
+- Natural failover and crash durability remain unverified.
+- Previously documented standalone legacy harness limitations remain; those
+  unexecuted paths are not relabeled PASS by production closure.
+
+Short-number posting is now enabled in production according to developer
+confirmation. Preserve the counter collection and compatible frontend/backend,
+including the dual-format Book Transfer parser and compatible revision readers.
+Do not roll back to an incompatible legacy financial writer/client, reset counters,
+renumber history, discard unresolved idempotency keys or infer rollback from a
+lost response. Prefer separately reviewed forward fixes; consistent recovery must
+retain financial/counter integrity and legitimate later commits.
+
+### Documentation-only Git closure
+
+Only `docs/testing/transaction-number-final-acceptance.md` and
+`docs/testing/transaction-number-production-deployment.md` are changed. Historical
+preparation content is retained, with current-status notes and appended evidence.
+Fresh verification is limited to documentation diff review, `git diff --check`,
+exact two-file scope and SHA-256 equality for all other 541 tracked files.
+Commit message: `docs(transactions): record transaction number production closure`.
+The actual documentation commit SHA and safe non-force push/remote identity are
+reported after Git completion; no self-referential commit SHA is invented here.
+
+**TN-06C CLOSED; FEATURE-003 CLOSED — PRODUCTION DEPLOYED & DEVELOPER ACCEPTED,
+with the explicit exceptions above.** Production stays on application release
+**428b660f7e7bec23931a52e0702a77de9db51edd**. This documentation commit does not
+change deployed application code and requires no production redeployment.

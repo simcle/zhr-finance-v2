@@ -1,5 +1,12 @@
 # FEATURE-003 — TN-06B production deployment runbook
 
+**TN-06C execution update — 7 December 2026 (WIB): TN-06B SUCCESS; FEATURE-003
+CLOSED — PRODUCTION DEPLOYED & DEVELOPER ACCEPTED, with documented exceptions.**
+See the operator-reported execution record appended below. Earlier runbook gates
+are preserved as historical instructions; this documentation agent did not execute
+production commands or independently verify production financial mutations.
+
+
 Prepared by TN-05C/TN-06A on 7 December 2026 (WIB). **Instructions only; no
 production inspection, initialization, backup, deployment or posting was executed.**
 TN-06B must separately verify the actual server, maintenance window and release
@@ -337,3 +344,127 @@ compatible-client/pending-intent assurance, deployment and operational smoke rem
 unexecuted. Production performance, natural failover/crash durability, CI chain-limit
 generic error handling and Vite595.24kB warning remain prior limitations. Do not
 inherit historical feature backup waivers or claim production certification.
+
+
+## 10. TN-06B execution record and TN-06C final production closure
+
+Execution date: **7 December 2026, WIB**. **TN-06B SUCCESS;
+ZHR-FIN-FEATURE-003 CLOSED — PRODUCTION DEPLOYED & DEVELOPER ACCEPTED**, with the
+exceptions below. The earlier sections remain the original preparation/runbook;
+this operator-reported execution record supersedes their then-pending status.
+The documentation agent performed no production access or command execution.
+See [the final acceptance addendum](transaction-number-final-acceptance.md#tn-06c--production-acceptance-and-final-feature-closure)
+for the complete checklist, evidence attribution and preserved financial contracts.
+
+### Reported release and execution timeline
+
+- Host ZHRLEATHER; checkout `/srv/zhr-finance`; URL https://finance.zhrleather.com.
+- Service `zhr-finance`; runtime user/group `zahirkulitgarut`.
+- Production Node.js v24.23.0 and npm 11.21.3.
+- DB `zhr_finance_v2`, replica set `rs0`, primary `localhost:27017`.
+- Previous application release `42529c220fcea43b37c2228b48281e5454b1e2cf`;
+  new deployed application release `428b660f7e7bec23931a52e0702a77de9db51edd`.
+- Git pull fast-forward; working tree clean; `npm ci` and workspace build PASS.
+- Approximately 52 GB available before startup; no load/capacity certification.
+- Stop 16:43:59 WIB; start 16:51:44 WIB; API listening 16:51:45 WIB on 7 December 2026.
+  Stop-to-start 7 minutes 45 seconds. API PID 22498 at startup, not a current PID claim.
+- Existing unique transaction-number index verified. No additional financial
+  transaction index, historical migration or renumbering was performed.
+
+### Actual backup and initialization decisions
+
+**Backup SKIPPED — EXPLICIT OWNER APPROVAL FOR FEATURE-003 ONLY.** No backup,
+restore acceptance, recovery point or successful restore is claimed. This decision
+does not inherit an earlier waiver or waive any future release. Recovery/data-loss
+risk from the unverified backup/restore remains; consistent financial-plus-counter
+recovery and reconciliation of later legitimate commits are still required.
+
+Operator reports exact-target interactive initialization of `zhr_finance_v2`, with
+the exact database name entered at the confirmation prompt. Both initialization
+and the subsequent read-only prerequisite check returned:
+
+```text
+Transaction number counter prerequisites verified.
+```
+
+This is reported execution of the existing tool, not a new automatic initialization
+path. The documentation agent did not execute production tooling or change any
+counter, financial index, environment, revision flag or configuration.
+
+### Actual read-only transition-day result
+
+Timestamp **2026-12-07T09:49:45.141Z** / 16:49:45.141 WIB; actual posting date
+**2026-12-07**; result **ELIGIBLE_IN_THIS_READ_SCOPE_ONLY**.
+
+| Namespace | Result | Returned /inspected /inspectedLegacy |
+| --- | --- | --- |
+| CASH_IN |FIRST_ELIGIBLE|0 /0 /0|
+| CASH_OUT |FIRST_ELIGIBLE|0 /0 /0|
+| BOOK_TRANSFER |FIRST_ELIGIBLE|0 /0 /0|
+| ALLOCATION_REALLOCATION |FIRST_ELIGIBLE|0 /0 /0|
+| CASH_IN_REVERSAL |FIRST_ELIGIBLE|0 /0 /0|
+| CASH_OUT_REVERSAL |FIRST_ELIGIBLE|0 /0 /0|
+
+The assessment was read-only and bounded to the approved query/read scope. It is
+not proof of all historical number integrity, absence of older/AR records, global
+financial reconciliation or future namespace availability. The A03 limits and
+fail-closed semantics remain unchanged; no production volumes are inferred.
+
+### Frontend, health and production acceptance
+
+Operator-reported compatible frontend assets are `assets/index-CFe9PkIO.js` and
+`assets/index-Dydemlhn.css`. All four localhost/HTTPS health/readiness checks passed:
+localhost `/health`, localhost `/ready`, HTTPS `/health`, HTTPS `/ready`.
+Observed responses:
+
+```json
+{"status":"ok","service":"zhr-finance-v2-api"}
+```
+
+```json
+{"status":"ok","database":"ready"}
+```
+
+Submitted logs showed successful API listening and no observed startup error in
+that excerpt. These point-in-time reports do not prove sustained health or load.
+Developer explicitly confirmed **10/10 PASS**: compatible frontend reload;
+login/Dashboard; Physical/Allocation balances; History; legacy Detail; CI Revision
+capability; CO Revision capability; legitimate financial posting; new number
+format; post-posting balance/ledger verification. These are **DEVELOPER-CONFIRMED**,
+not independently observed financial mutations. Exact production references,
+amounts, screenshots and post-commit fingerprints were not separately supplied
+and are not invented. No live production inspection was used to fill those gaps.
+
+### Final contract, exceptions and subsequent release safety
+
+`PREFIX-YYYYMMDD-NNNNNN`, CI/CO/BT/RA/CIR/COR, daily WIB range 000001–999999,
+atomic counters/global uniqueness, shared ordinary/replacement CI/CO counters,
+one number per full reversal/two per correction, immutable committed references,
+no historical renumbering/UUID fallback and same-key recovery remain in force.
+Approved A01/A02/A03 and existing financial invariants remain unchanged.
+Prior accepted 6,252 workspace and 539 actual integration PASS (172/129/181/57) remain
+release evidence; no application tests/build/integration fixtures were rerun in
+this documentation task. Counts are not a claim of unique non-overlapping cases.
+
+Remaining backlog: cross-spawn security update; Vite 595.24 kB chunk warning; CI
+chain-limit generic error handling; verified backup/restore; production performance
+benchmark (acceptance BLOCKED/unverified); natural failover/crash durability; and
+previous standalone legacy-harness coverage limitations. Operator reported one
+critical cross-spawn vulnerability covering Windows-specific
+`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`.
+Deployment review treated these as non-blocking on the Linux host. No patch,
+independent advisory assessment or overall security certification is claimed;
+no dependency update or npm audit fix was performed.
+
+Short-number production posting is enabled per developer confirmation. Preserve
+counters, compatible backend/frontend/Book Transfer parser and reader contracts.
+No incompatible legacy writer/client rollback, counter reset, historical renumber,
+discarded uncertain key or automatic new-key repost. Prefer separately reviewed
+forward fixes and consistent authorized recovery, preserving later legitimate
+financial activity. The earlier abort/rollback safety boundaries still apply.
+
+This closure changes only the two approved documentation files, using documentation
+review, whitespace and protected hashes. No production/source/test/dependency/config
+change. TN-01–TN-05C and TN-06A CLOSED; TN-06B SUCCESS; TN-06C CLOSED.
+**Production application release remains `428b660f7e7bec23931a52e0702a77de9db51edd`.
+No redeployment is needed for the documentation-only closure commit.**
