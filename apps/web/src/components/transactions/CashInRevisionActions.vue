@@ -90,7 +90,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth.js';
 import AppRupiahInput from '../ui/AppRupiahInput.vue';
 import { ApiError } from '../../services/api.js';
-import { revisionEligible, correctedRupiah, normalizeRevisionIntent, previewCashInRevision, postCashInRevision, revisionError } from '../../services/cash-in-revision.js';
+import { transactionNumberErrorMessage, revisionEligible, correctedRupiah, normalizeRevisionIntent, previewCashInRevision, postCashInRevision, revisionError } from '../../services/cash-in-revision.js';
 import { createRevisionRecovery } from '../../services/cash-in-revision-recovery.js';
 import { formatRupiah } from '../../utils/money.js';
 import { formatWibDateTime } from '../../utils/transaction-history.js';
@@ -163,7 +163,7 @@ async function review() {
     } catch (error) {
         if (!alive || token !== generation || epoch !== auth.sessionEpoch) return;
         message.value = revisionError(error);
-        if (error instanceof ApiError && [404, 503].includes(error.status)) emit('unavailable');
+        if (error instanceof ApiError && [404, 503].includes(error.status) && !transactionNumberErrorMessage(error)) emit('unavailable');
         await unauthorized(error);
     } finally { if (token === generation) previewLoading.value = false; }
 }
@@ -177,7 +177,7 @@ async function deliver() {
         preview.value = null;
         reviewedIntent = null;
         if (controller.state.pending) open.value = false;
-        if (result.error.status === 404 || result.error.status === 503 && result.error.code !== 'COMMIT_OUTCOME_UNKNOWN') emit('unavailable');
+        if (result.error.status === 404 || result.error.status === 503 && result.error.code !== 'COMMIT_OUTCOME_UNKNOWN' && !transactionNumberErrorMessage(result.error)) emit('unavailable');
         await unauthorized(result.error);
     }
 }

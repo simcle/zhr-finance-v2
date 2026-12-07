@@ -1,3 +1,5 @@
+import { TransactionNumberRepository, createTransactionNumberRetryBudget, canRetryTransactionNumberConflict, TransactionNumberRepositoryError } from './transaction-number-repository.js';
+import { validatePostingTimestamp } from '../../../../../packages/contracts/src/transaction-number.js';
 
 import { randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
@@ -91,7 +93,9 @@ export class BookTransferPostingService {
         databaseName,
         transactions,
         balances,
-        ledger
+        ledger,
+        transactionNumbers,
+        now = () => new Date()
     }) {
         if (!client || !databaseName) {
             throw new Error(
@@ -100,6 +104,8 @@ export class BookTransferPostingService {
         }
 
         this.client = client;
+        this.now = now;
+        this.transactionNumbers = transactionNumbers ?? new TransactionNumberRepository({ client, databaseName });
 
         this.transactions = transactions ??
             new FinancialTransactionRepository({
@@ -146,10 +152,9 @@ export class BookTransferPostingService {
             idempotencyKey: normalized.idempotencyKey
         };
 
-        // Generated once per request, outside the retryable
-        // MongoDB transaction callback.
-        const transactionNo =
-            createBookTransferTransactionNo();
+        // Trusted operation time is fixed across internal transaction retries.
+        const operationAt = validatePostingTimestamp(this.now());
+        const retryBudget = createTransactionNumberRetryBudget();
 
         const lookup = {
             actorId,
@@ -171,17 +176,25 @@ export class BookTransferPostingService {
                 );
             }
 
+            retryBudget.beginAttempt();
             const session = this.client.startSession();
 
             try {
                 return await session.withTransaction(
                     async () => {
+                        const replay = await this.transactions.findByActorAndKey({ ...lookup, session });
+                        if (replay) return resolveReplay(replay, normalized.requestHash);
+                        retryBudget.assertAdmission();
+                        const transactionNo = await this.transactionNumbers.allocate({
+                            transactionType: 'BOOK_TRANSFER', operationAt, session
+                        });
                         const record =
                             await this.transactions
                                 .createPostedBookTransfer({
                                     input: command,
                                     actorId,
                                     transactionNo,
+                                    operationAt,
                                     session
                                 });
 
@@ -324,6 +337,13 @@ export class BookTransferPostingService {
 
                 // The transaction has been aborted before
                 // checking for a committed idempotency result.
+                if (canRetryTransactionNumberConflict(error, session)) {
+                    if (attempt < 2) continue;
+                    const committed = await this.transactions.findByActorAndKey(lookup);
+                    if (committed) return resolveReplay(committed, normalized.requestHash);
+                    retryBudget.beginAttempt(); // Throws BUSY at the shared third-attempt limit.
+                }
+
                 if (
                     error instanceof
                         FinancialTransactionConflictError ||
@@ -338,6 +358,10 @@ export class BookTransferPostingService {
                             previous,
                             normalized.requestHash
                         );
+                    }
+
+                    if (error.numberCollision === true) {
+                        throw new TransactionNumberRepositoryError('TRANSACTION_NUMBER_DATA_INVALID', 'Transaction numbering data is inconsistent.');
                     }
 
                     // MongoDB 8.1: duplicate key on balance

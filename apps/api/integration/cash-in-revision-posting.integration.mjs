@@ -230,7 +230,15 @@ test('TR04 positively verified isolated MongoDB posting and reporting',async t=>
         try { await service.execute(request('CORRECT_CASH_IN', 90)); }
         finally { service.repository.insertOperation = insert; }
         assert.equal(attempts.length, 2);
-        assert.deepEqual(attempts[0], attempts[1]);
+        // TN-02-A01: only uncommitted candidate numbers may change after abort.
+        assert.deepEqual(attempts[0].filter((_,i)=>i!==3&&i!==4), attempts[1].filter((_,i)=>i!==3&&i!==4));
+        const {recognizeTransactionNumber,wibPostingDate}=await import('../../../packages/contracts/src/transaction-number.js');
+        for(const row of attempts)for(const [i,type] of [[3,'CASH_IN_REVERSAL'],[4,'CASH_IN']]){
+            const candidate=recognizeTransactionNumber(row[i],type);assert.equal(candidate.format,'short');
+            assert.equal(candidate.postingDateWib,wibPostingDate(new Date(row[5])));
+        }
+        for(const [i,id] of [[3,attempts[1][0]],[4,attempts[1][1]]])assert.equal(
+            (await db.collection('financial_transactions').findOne({_id:new ObjectId(id)})).transactionNo,attempts[1][i]);
         assert.equal(await db.collection('financial_transactions').countDocuments(), 3);
     });
     await check('Unknown commit after actual writes and abort never issues another posting callback', async () => {

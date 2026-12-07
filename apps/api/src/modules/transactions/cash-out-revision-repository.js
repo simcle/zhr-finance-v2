@@ -1,3 +1,4 @@
+import {recognizeTransactionNumber,validatePostingTimestamp,wibPostingDate} from '../../../../../packages/contracts/src/transaction-number.js';
 import {ObjectId} from 'mongodb';
 import {ACCOUNT_TYPE} from '@zhr-finance/contracts';
 import {CashOutRevisionError,CASH_OUT_REVISION_LIMITS} from './cash-out-revision-domain.js';
@@ -57,6 +58,12 @@ export class CashOutRevisionRepository {
         if(!session?.inTransaction())throw Error('Cash Out revision insert requires an active transaction');
         if(reversal.type!=='CASH_OUT_REVERSAL'||reversal.status!=='POSTED'||!(reversal.reversesTransactionId instanceof ObjectId)||
             !(reversal.postedBy instanceof ObjectId)||(reversal.operation==='CORRECT_CASH_OUT')!==!!replacement)invalid();
+        for(const [record,type] of [[reversal,'CASH_OUT_REVERSAL'],...(replacement?[[replacement,'CASH_OUT']]:[])]){
+            try{const parsed=recognizeTransactionNumber(record.transactionNo,type);
+                const at=validatePostingTimestamp(record.postedAt);
+                if(record.type!==type||parsed.format!=='short'||parsed.postingDateWib!==wibPostingDate(at))invalid();
+            }catch{invalid();}
+        }
         await this.transactions.insertOne(reversal,{session});if(replacement)await this.transactions.insertOne(replacement,{session});
     }
 }

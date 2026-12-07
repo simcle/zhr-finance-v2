@@ -1,3 +1,5 @@
+import { transactionNumberErrorMessage } from './transaction-number-errors.js';
+export { transactionNumberErrorMessage };
 import { apiRequest, ApiError } from './api.js';
 import { getFinancialTransaction, getFinancialTransactionLedger } from './financial-transactions.js';
 const ID = /^[a-f0-9]{24}$/;
@@ -90,6 +92,8 @@ export async function cashOutRevisionLedgerEvidence(receipt) {
     return {transactionId:finalId,physical:{...final[0]},allocation:{...final[1]}};
 }
 export function cashOutRevisionError(error,posting=false) {
+    const numberingMessage = transactionNumberErrorMessage(error);
+    if (numberingMessage) return numberingMessage;
     if(error instanceof ApiError){
         const outcome=error.details?.outcome;
         if(error.status===401)return 'Sesi berakhir. Masuk kembali untuk memulihkan percobaan yang sama.';

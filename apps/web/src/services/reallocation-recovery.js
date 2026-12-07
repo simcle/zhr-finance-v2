@@ -1,3 +1,4 @@
+import { transactionNumberErrorMessage } from './transaction-number-errors.js';
 import { ApiError } from './api.js';
 import { normalizeReallocationInput } from './reallocation.js';
 
@@ -81,18 +82,20 @@ export function createReallocationRecovery({ postReallocation, storage, navigate
             let posted;
             try { posted = await postReallocation(state.pending); }
             catch (error) {
+                const numberingMessage = transactionNumberErrorMessage(error);
                 const unauthorized = error instanceof ApiError && error.status === 401;
-                const rejected = error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
+                const rejected = !numberingMessage && error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
                 try {
                     if (rejected) { storage.removeItem(key); state.pending = null; }
-                    storage.removeItem(guardKey);
+                    // A numbering response from an obsolete attempt cannot clear a newer dispatch guard.
+                    if (!numberingMessage || storage.getItem(key) === JSON.stringify({ userId, payload: state.pending })) storage.removeItem(guardKey);
                 } catch {
                     block('storage');
                     if (unauthorized) return { unauthorized: true };
                     return;
                 }
                 if (unauthorized) return { unauthorized: true };
-                state.message = rejected
+                state.message = numberingMessage ?? (rejected
                     ? error.status === 409
                         ? error.code === 'INSUFFICIENT_BALANCE'
                             ? 'Saldo Allocation LEAF sumber tidak mencukupi. Periksa sumber dana.'
@@ -100,7 +103,7 @@ export function createReallocationRecovery({ postReallocation, storage, navigate
                         : error.status === 403
                             ? 'Akun tidak memiliki izin posting Reallocation.'
                             : 'Data Reallocation ditolak server. Periksa kembali isian form.'
-                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Reallocation baru untuk pemindahan yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.';
+                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Reallocation baru untuk pemindahan yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.');
                 return { rejected, status: error.status, code: error.code };
             }
             // From here onward no exception is a posting ambiguity.

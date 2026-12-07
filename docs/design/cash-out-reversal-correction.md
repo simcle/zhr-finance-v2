@@ -251,8 +251,11 @@ and correctedAmount only when correcting; keep client key separate from hash.
 Use actor/key uniqueness and verify exact same intent on replay. Changed intent
 conflicts. Global unique source claim protects against other actors as well.
 
-Generate R/P identities, transaction numbers, operation time and a separate
-stable internal replacement key once outside retry callbacks. Replay returns the
+TN-02-A01 / TN-03D: generate R/P identities, operation time and a separate
+stable internal replacement key once outside retry callbacks. Allocate candidate
+transaction numbers inside the financial transaction after replay/validation.
+Only uncommitted candidates may change after definitive abort; committed numbers
+remain immutable. Replay returns the
 authoritative committed receipt; never rerun unrelated ordinary posting methods
 as separately committed reversal/replacement. Unknown commit or temporary missing
 receipt is not proof of rollback. No automatic new-key retry, TTL-based discard

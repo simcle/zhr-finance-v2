@@ -1,7 +1,10 @@
+import {mapTransactionNumberError} from './transaction-number-http-contract.js';
 import {ObjectId} from 'mongodb';
 import {normalizeCashOutRevisionIntent} from './cash-out-revision-http-contract.js';
 import {publicCashOutRevisionResponse} from './cash-out-revision-serialization.js';
 export function cashOutRevisionHttpError(error){
+    const numbering=mapTransactionNumberError(error,'CASH_OUT_REVISION_DATA_INVALID');
+    if(numbering)return {status:numbering.statusCode,code:numbering.code,message:numbering.message};
     const code=error?.code;
     if(code==='VALIDATION_ERROR')return {status:400,code};
     if(code==='FORBIDDEN')return {status:403,code};
@@ -31,8 +34,8 @@ export async function registerCashOutRevisionRoutes(app,{service,guards,allowedO
                 if(data?.operation!==operation||data?.originalTransactionId!==String(sourceId))throw Error('Mismatched Cash Out operation response');
                 return {data:publicCashOutRevisionResponse(data,preview)};
             }catch(error){const mapped=cashOutRevisionHttpError(error);
-                return reply.code(mapped.status).send({error:{code:mapped.code,message:mapped.code==='COMMIT_OUTCOME_UNKNOWN'?'Posting outcome is uncertain. Retain the same operation key.':
-                    mapped.status===400?'Invalid Cash Out revision request.':mapped.status===409?'Cash Out revision conflicts with current financial state.':'Cash Out revision is unavailable.',
+                return reply.code(mapped.status).send({error:{code:mapped.code,message:mapped.message??(mapped.code==='COMMIT_OUTCOME_UNKNOWN'?'Posting outcome is uncertain. Retain the same operation key.':
+                    mapped.status===400?'Invalid Cash Out revision request.':mapped.status===409?'Cash Out revision conflicts with current financial state.':'Cash Out revision is unavailable.'),
                     ...(mapped.details?{details:mapped.details}:{}),requestId:request.id}});
             }
         });

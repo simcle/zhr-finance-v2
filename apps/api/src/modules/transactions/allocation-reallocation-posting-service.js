@@ -1,3 +1,5 @@
+import { TransactionNumberRepository, createTransactionNumberRetryBudget, canRetryTransactionNumberConflict, TransactionNumberRepositoryError } from './transaction-number-repository.js';
+import { validatePostingTimestamp } from '../../../../../packages/contracts/src/transaction-number.js';
 
 import { randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
@@ -129,7 +131,9 @@ export class AllocationReallocationPostingService {
         transactions,
         allocations,
         allocationBalances,
-        allocationLedger
+        allocationLedger,
+        transactionNumbers,
+        now = () => new Date()
     }) {
         if (!client || !databaseName) {
             throw new Error(
@@ -138,6 +142,8 @@ export class AllocationReallocationPostingService {
         }
 
         this.client = client;
+        this.now = now;
+        this.transactionNumbers = transactionNumbers ?? new TransactionNumberRepository({ client, databaseName });
 
         this.transactions = transactions ??
             new FinancialTransactionRepository({
@@ -200,8 +206,8 @@ export class AllocationReallocationPostingService {
                 command
             );
 
-        const transactionNo =
-            createAllocationReallocationTransactionNo();
+        const operationAt = validatePostingTimestamp(this.now());
+        const retryBudget = createTransactionNumberRetryBudget();
 
         const lookup = {
             actorId,
@@ -221,12 +227,16 @@ export class AllocationReallocationPostingService {
                 );
             }
 
+            retryBudget.beginAttempt();
             const session =
                 this.client.startSession();
 
             try {
                 return await session.withTransaction(
                     async () => {
+                        const replay = await this.transactions.findByActorAndKey({ ...lookup, session });
+                        if (replay) return resolveReplay(replay, requestHash);
+                        retryBudget.assertAdmission();
                         // Synchronize with concurrent
                         // Allocation hierarchy changes.
                         await this.allocations
@@ -237,12 +247,17 @@ export class AllocationReallocationPostingService {
                         // Financial Transaction and both
                         // allocation movements share
                         // the same MongoDB transaction.
+                        retryBudget.assertAdmission();
+                        const transactionNo = await this.transactionNumbers.allocate({
+                            transactionType: 'ALLOCATION_REALLOCATION', operationAt, session
+                        });
                         const record =
                             await this.transactions
                                 .createPostedAllocationReallocation({
                                     input: command,
                                     actorId,
                                     transactionNo,
+                                    operationAt,
                                     session
                                 });
 
@@ -344,6 +359,13 @@ export class AllocationReallocationPostingService {
                 // IDEMPOTENCY COLLISION
                 // -----------------------------
 
+                if (canRetryTransactionNumberConflict(error, session)) {
+                    if (attempt < 2) continue;
+                    const committed = await this.transactions.findByActorAndKey(lookup);
+                    if (committed) return resolveReplay(committed, requestHash);
+                    retryBudget.beginAttempt(); // Throws BUSY at the shared third-attempt limit.
+                }
+
                 if (
                     error instanceof
                         FinancialTransactionConflictError ||
@@ -360,6 +382,10 @@ export class AllocationReallocationPostingService {
                             committed,
                             requestHash
                         );
+                    }
+
+                    if (error.numberCollision === true) {
+                        throw new TransactionNumberRepositoryError('TRANSACTION_NUMBER_DATA_INVALID', 'Transaction numbering data is inconsistent.');
                     }
 
                     // A concurrent initialization

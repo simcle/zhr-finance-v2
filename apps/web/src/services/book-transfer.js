@@ -1,5 +1,5 @@
 import { apiRequest, ApiError } from './api.js';
-import { TRANSACTION_TYPE } from '@zhr-finance/contracts';
+import { TRANSACTION_TYPE, recognizeTransactionNumber } from '@zhr-finance/contracts';
 
 const isId = value => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
 const isKey = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
@@ -26,6 +26,12 @@ export function normalizeBookTransferInput(input) {
 function isTimestamp(value) {
     return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
+function isBookTransferNumber(value) {
+    // Preserve the exact prior legacy acceptance boundary; do not tighten historical reads.
+    if (typeof value === 'string' && /^BT-\d{8}-[A-F0-9]{32}$/.test(value)) return true;
+    try { return recognizeTransactionNumber(value, TRANSACTION_TYPE.BOOK_TRANSFER).format === 'short'; }
+    catch { return false; }
+}
 export async function postBookTransfer(input) {
     const payload = normalizeBookTransferInput(input);
     const response = await apiRequest('/api/v1/transactions/book-transfers', { method: 'POST', body: payload });
@@ -33,7 +39,7 @@ export async function postBookTransfer(input) {
     // Initial posting and idempotent replay both use HTTP 200 and this envelope.
     // Malformed HTTP success is ambiguous; recovery retains the original intent.
     if (!record || !isId(record.id) || record.type !== TRANSACTION_TYPE.BOOK_TRANSFER || record.status !== 'POSTED' ||
-        typeof record.transactionNo !== 'string' || !/^BT-\d{8}-[A-F0-9]{32}$/.test(record.transactionNo) || !isTimestamp(record.postedAt) ||
+        !isBookTransferNumber(record.transactionNo) || !isTimestamp(record.postedAt) ||
         !isId(record.sourceAccountId) || !isId(record.destinationAccountId) ||
         record.sourceAccountId.toLowerCase() !== payload.sourceAccountId || record.destinationAccountId.toLowerCase() !== payload.destinationAccountId || record.amount !== payload.amount) {
         throw new ApiError(502, 'INVALID_RESPONSE', 'Respons posting Book Transfer tidak valid atau tidak sesuai request.');

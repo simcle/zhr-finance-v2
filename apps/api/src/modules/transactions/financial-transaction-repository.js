@@ -1,6 +1,8 @@
 
 import { createHash } from 'node:crypto';
 import { ObjectId } from 'mongodb';
+import { recognizeTransactionNumber, validatePostingTimestamp, wibPostingDate }
+    from '../../../../../packages/contracts/src/transaction-number.js';
 
 import {
     TRANSACTION_TYPE,
@@ -42,13 +44,14 @@ const UUID_V4_PATTERN =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export class FinancialTransactionConflictError extends Error {
-    constructor() {
+    constructor({ numberCollision = false } = {}) {
         super(
             'Financial transaction unique constraint violated'
         );
 
         this.name = 'FinancialTransactionConflictError';
         this.code = 'CONFLICT';
+        if (numberCollision) this.numberCollision = true;
     }
 }
 
@@ -135,6 +138,18 @@ function assertAllocationReallocationNo(value) {
     return value;
 }
 
+// Presence of trusted operationAt selects the new ordinary-write contract.
+// Omission retains the existing legacy fixture/direct-caller contract, not a writer fallback.
+function ordinaryPostingTime(transactionNo, type, operationAt, legacyValidator) {
+    if (operationAt === undefined) { legacyValidator(transactionNo); return null; }
+    try {
+        const at = validatePostingTimestamp(operationAt);
+        const parsed = recognizeTransactionNumber(transactionNo, type);
+        if (parsed.format !== 'short' || parsed.postingDateWib !== wibPostingDate(at)) throw Error('Invalid numbering date');
+        return at;
+    } catch { throw new TransactionValidationError('Invalid ordinary transaction number or posting timestamp'); }
+}
+
 function assertIdempotencyKey(value) {
     if (
         typeof value !== 'string' ||
@@ -219,12 +234,13 @@ export class FinancialTransactionRepository {
         input,
         actorId,
         transactionNo,
+        operationAt,
         session
     }) {
         requireActiveTransaction(session);
 
         assertObjectId(actorId, 'actorId');
-        assertTransactionNo(transactionNo);
+        const postedAt = ordinaryPostingTime(transactionNo, TRANSACTION_TYPE.BOOK_TRANSFER, operationAt, assertTransactionNo);
 
         const normalized =
             normalizeBookTransferCommand(input);
@@ -241,7 +257,7 @@ export class FinancialTransactionRepository {
             idempotencyKey: normalized.idempotencyKey,
             requestHash: normalized.requestHash,
             postedBy: actorId,
-            postedAt: new Date()
+            postedAt: postedAt ?? new Date()
         };
 
         try {
@@ -250,8 +266,10 @@ export class FinancialTransactionRepository {
                 { session }
             );
         } catch (error) {
-            if (error?.code === 11000) {
-                throw new FinancialTransactionConflictError();
+            if (error?.code === 11000 && !error.hasErrorLabel?.('TransientTransactionError') &&
+                !error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+                throw new FinancialTransactionConflictError({ numberCollision:
+                    JSON.stringify(error.keyPattern) === '{"transactionNo":1}' });
             }
 
             throw error;
@@ -268,6 +286,7 @@ export class FinancialTransactionRepository {
         input,
         actorId,
         transactionNo,
+        operationAt,
         policyId,
         policyVersion,
         session
@@ -276,7 +295,7 @@ export class FinancialTransactionRepository {
 
         assertObjectId(actorId, 'actorId');
         assertObjectId(policyId, 'policyId');
-        assertCashInTransactionNo(transactionNo);
+        const postedAt = ordinaryPostingTime(transactionNo, TRANSACTION_TYPE.CASH_IN, operationAt, assertCashInTransactionNo);
 
         if (
             !Number.isSafeInteger(policyVersion) ||
@@ -306,7 +325,7 @@ export class FinancialTransactionRepository {
             requestHash:
                 fingerprintCashInCommand(normalized),
             postedBy: actorId,
-            postedAt: new Date()
+            postedAt: postedAt ?? new Date()
         };
 
         try {
@@ -315,8 +334,10 @@ export class FinancialTransactionRepository {
                 { session }
             );
         } catch (error) {
-            if (error?.code === 11000) {
-                throw new FinancialTransactionConflictError();
+            if (error?.code === 11000 && !error.hasErrorLabel?.('TransientTransactionError') &&
+                !error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+                throw new FinancialTransactionConflictError({ numberCollision:
+                    JSON.stringify(error.keyPattern) === '{"transactionNo":1}' });
             }
 
             throw error;
@@ -333,12 +354,13 @@ export class FinancialTransactionRepository {
         input,
         actorId,
         transactionNo,
+        operationAt,
         session
     }) {
         requireActiveTransaction(session);
 
         assertObjectId(actorId, 'actorId');
-        assertCashOutTransactionNo(transactionNo);
+        const postedAt = ordinaryPostingTime(transactionNo, TRANSACTION_TYPE.CASH_OUT, operationAt, assertCashOutTransactionNo);
 
         const normalized =
             normalizeCashOutPostingCommand(input);
@@ -357,7 +379,7 @@ export class FinancialTransactionRepository {
             requestHash:
                 fingerprintCashOutCommand(normalized),
             postedBy: actorId,
-            postedAt: new Date()
+            postedAt: postedAt ?? new Date()
         };
 
         try {
@@ -366,8 +388,10 @@ export class FinancialTransactionRepository {
                 { session }
             );
         } catch (error) {
-            if (error?.code === 11000) {
-                throw new FinancialTransactionConflictError();
+            if (error?.code === 11000 && !error.hasErrorLabel?.('TransientTransactionError') &&
+                !error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+                throw new FinancialTransactionConflictError({ numberCollision:
+                    JSON.stringify(error.keyPattern) === '{"transactionNo":1}' });
             }
 
             throw error;
@@ -397,12 +421,13 @@ export class FinancialTransactionRepository {
         input,
         actorId,
         transactionNo,
+        operationAt,
         session
     }) {
         requireActiveTransaction(session);
 
         assertObjectId(actorId, 'actorId');
-        assertAllocationReallocationNo(transactionNo);
+        const postedAt = ordinaryPostingTime(transactionNo, TRANSACTION_TYPE.ALLOCATION_REALLOCATION, operationAt, assertAllocationReallocationNo);
 
         const normalized =
             normalizeAllocationReallocationPostingCommand(
@@ -428,7 +453,7 @@ export class FinancialTransactionRepository {
                     normalized
                 ),
             postedBy: actorId,
-            postedAt: new Date()
+            postedAt: postedAt ?? new Date()
         };
 
         try {
@@ -437,8 +462,10 @@ export class FinancialTransactionRepository {
                 { session }
             );
         } catch (error) {
-            if (error?.code === 11000) {
-                throw new FinancialTransactionConflictError();
+            if (error?.code === 11000 && !error.hasErrorLabel?.('TransientTransactionError') &&
+                !error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+                throw new FinancialTransactionConflictError({ numberCollision:
+                    JSON.stringify(error.keyPattern) === '{"transactionNo":1}' });
             }
 
             throw error;

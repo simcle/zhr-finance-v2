@@ -3,7 +3,7 @@ import {ObjectId} from 'mongodb';
 import {normalizeCashInRevisionCommand,planCashInRevision,CashInRevisionError} from './cash-in-revision-domain.js';
 import {CashInRevisionRepository} from './cash-in-revision-repository.js';
 import {assertRevisionIndexes,RevisionPrerequisiteError} from './cash-in-revision-indexes.js';
-import {createCashInTransactionNo} from './cash-in-posting-service.js';
+import {TransactionNumberRepository,TransactionNumberRepositoryError,createTransactionNumberRetryBudget,canRetryTransactionNumberConflict} from './transaction-number-repository.js';
 import {fingerprintCashInCommand} from './financial-transaction-repository.js';
 import {AllocationRepository} from '../allocations/allocation-repository.js';
 import {BalanceGuardRepository} from '../balances/balance-guard-repository.js';
@@ -26,10 +26,10 @@ export function revisionIntentHash(sourceId,command){
         ...(command.operation==='CORRECT_CASH_IN'?{correctedAmount:command.correctedAmount}:{}),reason:command.reason})).digest('hex');
 }
 export class CashInRevisionService {
-    constructor({client,databaseName,enabled=false,now=()=>new Date(),repository,hierarchy,balances,ledger,allocationBalances,allocationLedger}){
+    constructor({client,databaseName,enabled=false,now=()=>new Date(),repository,hierarchy,balances,ledger,allocationBalances,allocationLedger,transactionNumbers}){
         if(typeof enabled!=='boolean')throw new RevisionPrerequisiteError();
         this.client=client;this.database=client.db(databaseName);this.enabled=enabled;this.ready=false;this.now=now;
-        const args={client,databaseName};
+        const args={client,databaseName};this.transactionNumbers=transactionNumbers;
         this.repository=repository??new CashInRevisionRepository(args);this.hierarchy=hierarchy??new AllocationRepository(args);
         this.balances=balances??new BalanceGuardRepository(args);this.ledger=ledger??new LedgerRepository(args);
         this.allocationBalances=allocationBalances??new AllocationBalanceGuardRepository(args);this.allocationLedger=allocationLedger??new AllocationLedgerRepository(args);
@@ -105,14 +105,22 @@ export class CashInRevisionService {
         const hash=revisionIntentHash(sourceId,command),at=new Date(this.now().getTime());
         if(!Number.isFinite(at.getTime()))fail('DATA_INVALID','Invalid server timestamp');
         const reversalId=new ObjectId(),replacementId=new ObjectId(),replacementKey=randomUUID();
-        const reversalNo=createCashInTransactionNo({at}).replace(/^CI-/,'CIR-'),replacementNo=createCashInTransactionNo({at});
+        const retryBudget=createTransactionNumberRetryBudget();
         for(let attempt=0;attempt<3;attempt++){
+            retryBudget.beginAttempt();
             const session=this.client.startSession();
             try{return await session.withTransaction(async()=>{
                 const previous=await this.repository.findByKey(principal._id,command.idempotencyKey,session);
                 if(previous)return this.receipt(previous,hash,session,true);
+                retryBudget.assertAdmission();
                 await this.hierarchy.acquireHierarchyFence(session);
                 const {plan,input:loaded}=await this.planning(sourceId,command,session),original=loaded.original;
+                retryBudget.assertAdmission();
+                this.transactionNumbers??=new TransactionNumberRepository({client:this.client,databaseName:this.database.databaseName});
+                // Counter key order is independent of credit-before-debit financial order.
+                const replacementNo=plan.replacement?await this.transactionNumbers.allocate({transactionType:'CASH_IN',operationAt:at,session}):null;
+                retryBudget.assertAdmission();
+                const reversalNo=await this.transactionNumbers.allocate({transactionType:'CASH_IN_REVERSAL',operationAt:at,session});
                 const reversal={_id:reversalId,transactionNo:reversalNo,type:'CASH_IN_REVERSAL',status:'POSTED',accountId:original.accountId,
                     amount:original.amount,origin:original.origin,policyId:original.policyId,policyVersion:original.policyVersion,
                     reversesTransactionId:sourceId,operation,reason:command.reason,postedBy:principal._id,postedAt:at,transactionAt:at,
@@ -144,8 +152,14 @@ export class CashInRevisionService {
                     try{const committed=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(committed)return committed;}catch(recovery){if(recovery?.code==='IDEMPOTENCY_CONFLICT')throw recovery;}
                     fail('COMMIT_OUTCOME_UNKNOWN','Revision commit outcome is unknown; retain the same key');
                 }
+                if(canRetryTransactionNumberConflict(error,session)){
+                    if(attempt<2)continue;
+                    const committed=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(committed)return committed;
+                    retryBudget.beginAttempt();
+                }
                 if(error?.code===11000){
                     const committed=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(committed)return committed;
+                    if(JSON.stringify(error.keyPattern)==='{"transactionNo":1}')throw new TransactionNumberRepositoryError('TRANSACTION_NUMBER_DATA_INVALID','Transaction numbering data is inconsistent.');
                     if((error.keyPattern?.accountId||error.keyPattern?.allocationId)&&attempt<2)continue;
                     fail('CONFLICT','Source already compensated or identity conflict');
                 }

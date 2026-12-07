@@ -107,7 +107,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '../../stores/auth.js';
 import AppRupiahInput from '../ui/AppRupiahInput.vue';
 import { ApiError } from '../../services/api.js';
-import { cashOutRevisionEligible, correctedCashOutRupiah, normalizeCashOutRevisionIntent, previewCashOutRevision, postCashOutRevision, cashOutRevisionError, cashOutRevisionLedgerEvidence } from '../../services/cash-out-revision.js';
+import { transactionNumberErrorMessage, cashOutRevisionEligible, correctedCashOutRupiah, normalizeCashOutRevisionIntent, previewCashOutRevision, postCashOutRevision, cashOutRevisionError, cashOutRevisionLedgerEvidence } from '../../services/cash-out-revision.js';
 import { createCashOutRevisionRecovery } from '../../services/cash-out-revision-recovery.js';
 import { formatRupiah } from '../../utils/money.js';
 import { formatWibDateTime } from '../../utils/transaction-history.js';
@@ -190,7 +190,7 @@ async function review() {
         if (!alive || token !== generation || epoch !== auth.sessionEpoch) return;
         message.value = cashOutRevisionError(error);
         notice.value = {sourceId: currentId.value, message: message.value};
-        if (error instanceof ApiError && [404, 503].includes(error.status)) emit('unavailable');
+        if (error instanceof ApiError && [404, 503].includes(error.status) && !transactionNumberErrorMessage(error)) emit('unavailable');
         await unauthorized(error);
     } finally { if (token === generation) previewLoading.value = false; }
 }
@@ -206,7 +206,7 @@ async function deliver() {
         preview.value = null;
         reviewedIntent = null;
         if (controller.state.pending) open.value = false;
-        if (result.error.status === 404 || result.error.status === 503 && result.error.code !== 'COMMIT_OUTCOME_UNKNOWN') emit('unavailable');
+        if (result.error.status === 404 || result.error.status === 503 && result.error.code !== 'COMMIT_OUTCOME_UNKNOWN' && !transactionNumberErrorMessage(result.error)) emit('unavailable');
         if (result.rejected && result.error.status === 409) { open.value=false; emit('refresh'); }
         await unauthorized(result.error);
     }

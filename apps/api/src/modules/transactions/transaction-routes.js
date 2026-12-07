@@ -1,5 +1,6 @@
 
 import { ObjectId } from 'mongodb';
+import { mapTransactionNumberError } from './transaction-number-http-contract.js';
 
 import {
     USER_ROLE,
@@ -126,6 +127,9 @@ async function execute(request, reply, operation) {
     try {
         return await operation();
     } catch (error) {
+        const numbering = mapTransactionNumberError(error, 'INTERNAL_SERVER_ERROR');
+        if (numbering) return sendError(request, reply, numbering.statusCode, numbering.code, numbering.message);
+
         if (
             error instanceof TransactionValidationError ||
             error instanceof BalanceValidationError

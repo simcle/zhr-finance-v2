@@ -1,3 +1,4 @@
+import {recognizeTransactionNumber,validatePostingTimestamp,wibPostingDate} from '../../../../../packages/contracts/src/transaction-number.js';
 import { ObjectId } from 'mongodb';
 import { CashInRevisionError } from './cash-in-revision-domain.js';
 import { loadCashInRevisionContext, REVISION_READ_LIMITS } from './cash-in-revision-read.js';
@@ -53,6 +54,12 @@ export class CashInRevisionRepository {
             !(reversal.postedBy instanceof ObjectId)||!(reversal.reversesTransactionId instanceof ObjectId)||
             (reversal.operation==='CORRECT_CASH_IN')!==!!replacement)invalid();
         // The immutable root is both the unique claim and mandatory audit record.
+        for(const [record,type] of [[reversal,'CASH_IN_REVERSAL'],...(replacement?[[replacement,'CASH_IN']]:[])]){
+            try{const parsed=recognizeTransactionNumber(record.transactionNo,type);
+                const at=validatePostingTimestamp(record.postedAt);
+                if(record.type!==type||parsed.format!=='short'||parsed.postingDateWib!==wibPostingDate(at))invalid();
+            }catch{invalid();}
+        }
         await this.transactions.insertOne(reversal,{session});
         if(replacement)await this.transactions.insertOne(replacement,{session});
     }

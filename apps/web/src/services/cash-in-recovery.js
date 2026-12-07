@@ -1,3 +1,4 @@
+import { transactionNumberErrorMessage } from './transaction-number-errors.js';
 import { ApiError } from './api.js';
 import { normalizeCashInInput } from './cash-in.js';
 
@@ -78,24 +79,26 @@ export function createCashInRecovery({ postCashIn, storage, navigate, userId, ma
             let posted;
             try { posted = await postCashIn(state.pending); }
             catch (error) {
+                const numberingMessage = transactionNumberErrorMessage(error);
                 const unauthorized = error instanceof ApiError && error.status === 401;
-                const rejected = error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
+                const rejected = !numberingMessage && error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
                 try {
                     if (rejected) { storage.removeItem(key); state.pending = null; }
-                    storage.removeItem(guardKey);
+                    // A numbering response from an obsolete attempt cannot clear a newer dispatch guard.
+                    if (!numberingMessage || storage.getItem(key) === JSON.stringify({ userId, payload: state.pending })) storage.removeItem(guardKey);
                 } catch {
                     block('storage');
                     if (unauthorized) return { unauthorized: true };
                     return;
                 }
                 if (unauthorized) return { unauthorized: true };
-                state.message = rejected
+                state.message = numberingMessage ?? (rejected
                     ? error.status === 409
                         ? 'Cash In ditolak karena konflik bisnis. Periksa rekening, kebijakan alokasi, dan data transaksi.'
                         : error.status === 403
                             ? 'Akun tidak memiliki izin posting Cash In.'
                             : 'Data Cash In ditolak server. Periksa kembali isian form.'
-                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Cash In baru untuk penerimaan yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.';
+                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Cash In baru untuk penerimaan yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.');
                 return { rejected };
             }
             // From here onward no exception is a posting ambiguity.

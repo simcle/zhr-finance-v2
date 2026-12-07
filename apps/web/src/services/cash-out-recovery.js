@@ -1,3 +1,4 @@
+import { transactionNumberErrorMessage } from './transaction-number-errors.js';
 import { ApiError } from './api.js';
 import { normalizeCashOutInput } from './cash-out.js';
 
@@ -81,18 +82,20 @@ export function createCashOutRecovery({ postCashOut, storage, navigate, userId, 
             let posted;
             try { posted = await postCashOut(state.pending); }
             catch (error) {
+                const numberingMessage = transactionNumberErrorMessage(error);
                 const unauthorized = error instanceof ApiError && error.status === 401;
-                const rejected = error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
+                const rejected = !numberingMessage && error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
                 try {
                     if (rejected) { storage.removeItem(key); state.pending = null; }
-                    storage.removeItem(guardKey);
+                    // A numbering response from an obsolete attempt cannot clear a newer dispatch guard.
+                    if (!numberingMessage || storage.getItem(key) === JSON.stringify({ userId, payload: state.pending })) storage.removeItem(guardKey);
                 } catch {
                     block('storage');
                     if (unauthorized) return { unauthorized: true };
                     return;
                 }
                 if (unauthorized) return { unauthorized: true };
-                state.message = rejected
+                state.message = numberingMessage ?? (rejected
                     ? error.status === 409
                         ? error.code === 'INSUFFICIENT_BALANCE'
                             ? 'Saldo Physical Account atau Allocation LEAF tidak mencukupi. Periksa kedua sumber dana.'
@@ -100,7 +103,7 @@ export function createCashOutRecovery({ postCashOut, storage, navigate, userId, 
                         : error.status === 403
                             ? 'Akun tidak memiliki izin posting Cash Out.'
                             : 'Data Cash Out ditolak server. Periksa kembali isian form.'
-                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Cash Out baru untuk pengeluaran yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.';
+                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Cash Out baru untuk pengeluaran yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.');
                 return { rejected };
             }
             // From here onward no exception is a posting ambiguity.

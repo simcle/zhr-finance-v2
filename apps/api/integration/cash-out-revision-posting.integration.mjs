@@ -206,7 +206,10 @@ test('CO04 actual isolated MongoDB financial writer and reader acceptance',async
         });
         await t.test('transient callback retry keeps stable transaction IDs, internal key and timestamp',async()=>{
             await reset();const {MongoServerError}=await import('mongodb'),apply=writer.balances.applyMovement.bind(writer.balances),insert=writer.repository.insertOperation.bind(writer.repository),attempts=[];let first=true;
-            writer.repository.insertOperation=async value=>{attempts.push({r:String(value.reversal._id),p:String(value.replacement._id),key:value.replacement.idempotencyKey,at:value.reversal.postedAt.toISOString()});return insert(value);};
+            writer.repository.insertOperation=async value=>{
+                const {recognizeTransactionNumber,wibPostingDate}=await import('../../../packages/contracts/src/transaction-number.js');
+                for(const row of [value.reversal,value.replacement]){const candidate=recognizeTransactionNumber(row.transactionNo,row.type);assert.equal(candidate.format,'short');assert.equal(candidate.postingDateWib,wibPostingDate(row.postedAt));}
+                attempts.push({r:String(value.reversal._id),p:String(value.replacement._id),key:value.replacement.idempotencyKey,at:value.reversal.postedAt.toISOString()});return insert(value);};
             writer.balances.applyMovement=async input=>{const result=await apply(input);if(first){first=false;const error=new MongoServerError({errmsg:'Synthetic transient',code:112});error.addErrorLabel('TransientTransactionError');throw error;}return result;};
             await writer.execute(request(900));assert.ok(attempts.length>=2);assert.ok(attempts.every(row=>JSON.stringify(row)===JSON.stringify(attempts[0])));await assertBalances(600);
         });

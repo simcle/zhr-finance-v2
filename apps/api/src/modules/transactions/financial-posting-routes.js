@@ -1,5 +1,6 @@
 
 import { ObjectId } from 'mongodb';
+import { mapTransactionNumberError } from './transaction-number-http-contract.js';
 
 import {
     TRANSACTION_TYPE
@@ -242,6 +243,9 @@ export function mapFinancialPostingError(error) {
             'Transaction outcome could not be confirmed. Check using the same idempotency key.'
         );
     }
+
+    const numbering = mapTransactionNumberError(error);
+    if (numbering) return publicError(numbering.statusCode, numbering.code, numbering.message);
 
     if (error?.code === 'VALIDATION_ERROR') {
         return publicError(

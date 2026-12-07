@@ -25,3 +25,6 @@ export {
 export { CASH_IN_REPORTING_FIELDS, cashInReporting, validateCashInReporting } from './cash-in-reporting.js';
 
 export { CASH_OUT_REPORTING_FIELDS, cashOutReporting, validateCashOutReporting } from './cash-out-reporting.js';
+
+// Portable read recognition; no counter/persistence module is exported to browsers.
+export { recognizeTransactionNumber } from './transaction-number.js';

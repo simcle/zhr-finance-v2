@@ -1,3 +1,5 @@
+import { transactionNumberErrorMessage } from './transaction-number-errors.js';
+export { transactionNumberErrorMessage };
 import { apiRequest, ApiError } from './api.js';
 
 const ID = /^[a-f0-9]{24}$/i;
@@ -85,6 +87,8 @@ export async function postCashInRevision(request) {
     return revisionReceipt(response?.data, intent);
 }
 export function revisionError(error, posting = false) {
+    const numberingMessage = transactionNumberErrorMessage(error);
+    if (numberingMessage) return numberingMessage;
     if (error instanceof ApiError) {
         if (error.status === 401) return 'Sesi berakhir. Masuk kembali untuk memulihkan percobaan yang sama.';
         if (error.status === 403) return 'Akun tidak memiliki izin revisi transaksi atau sesi tidak diizinkan.';

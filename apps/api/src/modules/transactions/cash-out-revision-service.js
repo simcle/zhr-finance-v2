@@ -4,7 +4,7 @@ import {CashOutRevisionError,planCashOutRevision} from './cash-out-revision-doma
 import {normalizeCashOutRevisionIntent,cashOutRevisionIntentHash} from './cash-out-revision-http-contract.js';
 import {CashOutRevisionRepository} from './cash-out-revision-repository.js';
 import {CashOutRevisionPrerequisiteError,assertCashOutRevisionReadiness} from './cash-out-revision-readiness.js';
-import {createCashOutTransactionNo} from './cash-out-posting-service.js';
+import {TransactionNumberRepository,TransactionNumberRepositoryError,createTransactionNumberRetryBudget,canRetryTransactionNumberConflict} from './transaction-number-repository.js';
 import {fingerprintCashOutCommand} from './cash-out-posting-domain.js';
 import {AllocationRepository} from '../allocations/allocation-repository.js';
 import {BalanceGuardRepository} from '../balances/balance-guard-repository.js';
@@ -14,10 +14,10 @@ import {AllocationLedgerRepository} from '../allocations/allocation-ledger-repos
 const OPTIONS=Object.freeze({readPreference:'primary',readConcern:{level:'snapshot'},writeConcern:{w:'majority'},maxCommitTimeMS:5000});
 const fail=(code,message)=>{throw new CashOutRevisionError(code,message);};
 export class CashOutRevisionService {
-    constructor({client,databaseName,enabled=false,now=()=>new Date(),repository,hierarchy,balances,ledger,allocationBalances,allocationLedger}){
+    constructor({client,databaseName,enabled=false,now=()=>new Date(),repository,hierarchy,balances,ledger,allocationBalances,allocationLedger,transactionNumbers}){
         if(!client||!databaseName||typeof enabled!=='boolean')throw new CashOutRevisionPrerequisiteError();
         this.client=client;this.database=client.db(databaseName);this.enabled=enabled;this.ready=false;this.now=now;
-        const args={client,databaseName};this.repository=repository??new CashOutRevisionRepository(args);this.hierarchy=hierarchy??new AllocationRepository(args);
+        const args={client,databaseName};this.transactionNumbers=transactionNumbers;this.repository=repository??new CashOutRevisionRepository(args);this.hierarchy=hierarchy??new AllocationRepository(args);
         this.balances=balances??new BalanceGuardRepository(args);this.ledger=ledger??new LedgerRepository(args);
         this.allocationBalances=allocationBalances??new AllocationBalanceGuardRepository(args);this.allocationLedger=allocationLedger??new AllocationLedgerRepository(args);
     }
@@ -40,7 +40,9 @@ export class CashOutRevisionService {
         const session=this.client.startSession();
         try{return await session.withTransaction(async()=>{
             const {plan,input:loaded,component}=await this.planning(sourceId,command,session);
-            const descriptors=this.descriptors({sourceId,operation,command,plan,original:loaded.original,principal,at:new Date(this.now().getTime())});
+            const descriptors=this.descriptors({sourceId,operation,command,plan,original:loaded.original,principal,at:new Date(this.now().getTime()),
+                // In-memory graph descriptors only; never issued or persisted references.
+                reversalNo:'PREVIEW_ONLY_REVERSAL',replacementNo:'PREVIEW_ONLY_REPLACEMENT'});
             await this.repository.prospective({...descriptors,component,plan,session});
             const impact=row=>({balanceBefore:row.balanceBefore,intermediateBalance:row.steps[0].balanceAfter,balanceAfter:row.balanceAfter,
                 reversalCredit:plan.reversal.amount,replacementDebit:plan.replacement?.amount??0,netChange:row.netChange});
@@ -55,10 +57,10 @@ export class CashOutRevisionService {
     }
     descriptors({sourceId,operation,command,plan,original,principal,at,reversalId=new ObjectId(),replacementId=new ObjectId(),replacementKey=randomUUID(),reversalNo,replacementNo}){
         if(!(at instanceof Date)||!Number.isFinite(at.getTime()))fail('DATA_INVALID','Invalid server posting time');
-        const reversal={_id:reversalId,transactionNo:reversalNo??createCashOutTransactionNo({at}).replace(/^CO-/,'COR-'),type:'CASH_OUT_REVERSAL',status:'POSTED',
+        const reversal={_id:reversalId,transactionNo:reversalNo,type:'CASH_OUT_REVERSAL',status:'POSTED',
             accountId:original.accountId,allocationId:original.allocationId,amount:plan.reversal.amount,reversesTransactionId:sourceId,operation,reason:command.reason,
             postedBy:principal._id,postedAt:at,transactionAt:at,...(plan.replacement?{replacementTransactionId:replacementId}:{})};
-        const replacement=plan.replacement?{_id:replacementId,transactionNo:replacementNo??createCashOutTransactionNo({at}),type:'CASH_OUT',status:'POSTED',
+        const replacement=plan.replacement?{_id:replacementId,transactionNo:replacementNo,type:'CASH_OUT',status:'POSTED',
             accountId:original.accountId,allocationId:original.allocationId,amount:plan.replacement.amount,description:original.description??null,transactionAt:original.transactionAt,
             correctionTransactionId:reversalId,postedBy:principal._id,postedAt:at,idempotencyKey:replacementKey,
             requestHash:fingerprintCashOutCommand({accountId:original.accountId,allocationId:original.allocationId,amount:plan.replacement.amount,
@@ -90,15 +92,24 @@ export class CashOutRevisionService {
         const command=normalizeCashOutRevisionIntent({sourceId,operation,input});await this.authorize(principal);
         const hash=cashOutRevisionIntentHash(sourceId,command),at=new Date(this.now().getTime());
         if(!Number.isFinite(at.getTime()))fail('DATA_INVALID','Invalid server posting time');
-        const stable={at,reversalId:new ObjectId(),replacementId:new ObjectId(),replacementKey:randomUUID(),
-            reversalNo:createCashOutTransactionNo({at}).replace(/^CO-/,'COR-'),replacementNo:createCashOutTransactionNo({at})};
+        const stable={at,reversalId:new ObjectId(),replacementId:new ObjectId(),replacementKey:randomUUID()};
+        const retryBudget=createTransactionNumberRetryBudget();
+        for(let attempt=0;attempt<3;attempt++){
+        retryBudget.beginAttempt();
         const session=this.client.startSession();
         try{return await session.withTransaction(async()=>{
             const previous=await this.repository.findByKey(principal._id,command.idempotencyKey,session);
             if(previous)return this.receipt(previous,hash,session,true);
+            retryBudget.assertAdmission();
             await this.hierarchy.acquireHierarchyFence(session);
             const {plan,input:loaded,component}=await this.planning(sourceId,command,session);
-            const {reversal,replacement}=this.descriptors({sourceId,operation,command,plan,original:loaded.original,principal,...stable});
+            retryBudget.assertAdmission();
+            this.transactionNumbers??=new TransactionNumberRepository({client:this.client,databaseName:this.database.databaseName});
+            // CO sorts before COR; financial effects still apply reversal credit first.
+            const replacementNo=plan.replacement?await this.transactionNumbers.allocate({transactionType:'CASH_OUT',operationAt:at,session}):null;
+            retryBudget.assertAdmission();
+            const reversalNo=await this.transactionNumbers.allocate({transactionType:'CASH_OUT_REVERSAL',operationAt:at,session});
+            const {reversal,replacement}=this.descriptors({sourceId,operation,command,plan,original:loaded.original,principal,...stable,reversalNo,replacementNo});
             reversal.idempotencyKey=command.idempotencyKey;reversal.requestHash=hash;
             await this.repository.prospective({component,reversal,replacement,plan,session});
             await this.repository.insertOperation({reversal,replacement,session});
@@ -125,8 +136,14 @@ export class CashOutRevisionService {
                 try{const receipt=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(receipt)return receipt;}catch(recovery){if(recovery?.code==='IDEMPOTENCY_CONFLICT')throw recovery;}
                 fail('COMMIT_OUTCOME_UNKNOWN','Posting outcome is unknown; retain the same operation key');
             }
-            if(error?.code===11000){const receipt=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(receipt)return receipt;fail('CONFLICT','Source already compensated or transaction identity conflict');}
+            if(canRetryTransactionNumberConflict(error,session)){
+                if(attempt<2)continue;
+                const committed=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(committed)return committed;
+                retryBudget.beginAttempt();
+            }
+            if(error?.code===11000){const receipt=await this.lookupReceipt(principal,command.idempotencyKey,hash);if(receipt)return receipt;if(JSON.stringify(error.keyPattern)==='{"transactionNo":1}')throw new TransactionNumberRepositoryError('TRANSACTION_NUMBER_DATA_INVALID','Transaction numbering data is inconsistent.');fail('CONFLICT','Source already compensated or transaction identity conflict');}
             throw error;
         }finally{await session.endSession();}
+        }
     }
 }

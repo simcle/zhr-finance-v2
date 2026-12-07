@@ -1,3 +1,4 @@
+import { transactionNumberErrorMessage } from './transaction-number-errors.js';
 import { ApiError } from './api.js';
 import { normalizeBookTransferInput } from './book-transfer.js';
 
@@ -82,18 +83,20 @@ export function createBookTransferRecovery({ postBookTransfer, storage, navigate
             let posted;
             try { posted = await postBookTransfer(state.pending); }
             catch (error) {
+                const numberingMessage = transactionNumberErrorMessage(error);
                 const unauthorized = error instanceof ApiError && error.status === 401;
-                const rejected = error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
+                const rejected = !numberingMessage && error instanceof ApiError && (error.status === 400 || error.status === 403 || (error.status === 409 && error.code !== 'IDEMPOTENCY_CONFLICT'));
                 try {
                     if (rejected) { storage.removeItem(key); state.pending = null; }
-                    storage.removeItem(guardKey);
+                    // A numbering response from an obsolete attempt cannot clear a newer dispatch guard.
+                    if (!numberingMessage || storage.getItem(key) === JSON.stringify({ userId, payload: state.pending })) storage.removeItem(guardKey);
                 } catch {
                     block('storage');
                     if (unauthorized) return { unauthorized: true };
                     return;
                 }
                 if (unauthorized) return { unauthorized: true };
-                state.message = rejected
+                state.message = numberingMessage ?? (rejected
                     ? error.status === 409
                         ? error.code === 'INSUFFICIENT_BALANCE'
                             ? 'Saldo Physical Account sumber tidak mencukupi. Periksa sumber dana.'
@@ -101,7 +104,7 @@ export function createBookTransferRecovery({ postBookTransfer, storage, navigate
                         : error.status === 403
                             ? 'Akun tidak memiliki izin posting Book Transfer.'
                             : 'Data Book Transfer ditolak server. Periksa kembali isian form.'
-                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Book Transfer baru untuk pemindahan yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.';
+                    : 'Hasil posting belum dapat dipastikan. Jangan membuat Book Transfer baru untuk pemindahan yang sama. Periksa Transaction History atau retry dengan percobaan yang sama.');
                 if (error instanceof ApiError && error.status === 409 && error.code === 'IDEMPOTENCY_CONFLICT') {
                     state.pendingConflict = true;
                     state.message = 'Identitas request berbenturan dengan intent lain. Jangan membuat key baru atau mengubah percobaan tersimpan. Periksa Transaction History dan lakukan rekonsiliasi sebelum melanjutkan.';

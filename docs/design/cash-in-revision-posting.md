@@ -73,8 +73,10 @@ original, historical distribution, hierarchy owners and guards as execution,
 but does not acquire/write the fence, claim a source or reserve funds. Its
 snapshotAt and canCommit describe only that read; execution must validate again.
 
-Execution generates both record identities, transaction numbers, posting time and
-replacement key once, outside retry callbacks. A primary snapshot / majority-write
+TN-02-A01 / TN-03D: execution generates both record identities, posting time and
+replacement key once, outside retry callbacks. Candidate transaction numbers are
+allocated inside the financial transaction after replay/validation; only aborted
+candidates may change across attempts. Committed numbers remain immutable. A primary snapshot / majority-write
 transaction then performs:
 
 1. Find the authenticated actor/operation key. Reconstruct an exact committed
@@ -152,9 +154,10 @@ No new dependency or generic flag/workflow system is introduced.
 R owns the client UUID under existing unique postedBy/idempotencyKey. A dedicated
 SHA-256 intent hash includes operation, source ID, corrected amount when relevant,
 and normalized reason. Existing ordinary posting canonical hashes are unchanged.
-P uses a separate server-generated UUID. R/P IDs, numbers, key and posting time stay
+P uses a separate server-generated UUID. R/P IDs, key and posting time stay
 fixed across driver transaction callback retries and bounded first-guard collision
-retries. Different actors/keys cannot compensate the same source twice.
+retries. TN-02-A01 permits only uncommitted candidate numbers to change after a
+definitive abort; replay retains the exact committed numbers. Different actors/keys cannot compensate the same source twice.
 
 Replay reads a fresh snapshot, validates the committed relationship component,
 reconstructs the immutable operation receipt and returns replayed true. This works

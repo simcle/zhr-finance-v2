@@ -1,7 +1,10 @@
+import {mapTransactionNumberError} from './transaction-number-http-contract.js';
 import {publicRevisionResponse} from './cash-in-revision-serialization.js';
 import {ObjectId} from 'mongodb';
 import {normalizeRevisionIntent} from './cash-in-revision-service.js';
 export function revisionHttpError(error){
+    const numbering=mapTransactionNumberError(error,'INTERNAL_ERROR');
+    if(numbering)return {status:numbering.statusCode,code:numbering.code,message:numbering.message};
     const code=error?.code;
     if(code==='VALIDATION_ERROR')return {status:400,code};
     if(code==='FORBIDDEN')return {status:403,code};
@@ -26,8 +29,8 @@ export async function registerCashInRevisionRoutes(app,{service,guards,allowedOr
                 normalizeRevisionIntent({sourceId,operation,input:request.body,preview});
                 const data=await service[preview?'preview':'execute']({principal:request.authUser,sourceId,operation,input:request.body});
                 return {data:publicRevisionResponse(data,preview)};
-            }catch(error){const {status,code}=revisionHttpError(error);
-                return reply.code(status).send({error:{code,message:code==='COMMIT_OUTCOME_UNKNOWN'?'Posting outcome is uncertain. Retain the same operation key.':status===400?'Invalid Cash In revision request.':status===409?'Cash In revision conflicts with current financial state.':'Cash In revision is unavailable.'}});
+            }catch(error){const {status,code,message}=revisionHttpError(error);
+                return reply.code(status).send({error:{code,message:message??(code==='COMMIT_OUTCOME_UNKNOWN'?'Posting outcome is uncertain. Retain the same operation key.':status===400?'Invalid Cash In revision request.':status===409?'Cash In revision conflicts with current financial state.':'Cash In revision is unavailable.')}});
             }
         });
     }
